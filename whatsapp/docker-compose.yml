@@ -1,0 +1,38 @@
+services:
+  android:
+    build:
+      context: .
+    container_name: wa-android
+    privileged: true
+    ports:
+      - "6080:6080"
+    devices:
+      - "/dev/kvm:/dev/kvm"
+    restart: always
+    environment:
+      - EMULATOR_DEVICE=Samsung Galaxy S10
+      - WEB_VNC=true
+      - WEB_LOG=true
+      - WEB_LOG_PORT=9000
+      - VNC_PASSWORD=hWzo=?T9
+      - ENV_LOG_PATH=/var/log/
+    volumes:
+      - data:/home/androidusr
+      - root:/root
+      - ./whatsapp.apk:/data/local/tmp/whatsapp.apk:ro
+
+  installer:
+    image: budtmo/docker-android:latest
+    depends_on:
+      - android
+    network_mode: "service:android"
+    volumes:
+      - ./whatsapp.apk:/data/local/tmp/whatsapp.apk:ro
+      - ./install-whatsapp.sh:/opt/install-whatsapp.sh:ro
+    entrypoint: ["/bin/bash","-lc"]
+    command: ["/opt/install-whatsapp.sh"]
+    restart: "no"
+
+volumes:
+  data:
+  root:

@@ -4,6 +4,8 @@
   python digest.py --now      run once now and deliver it
   python digest.py --preview  run once now, print the result, deliver nothing
 
+Mailboxes are only read, unless MOVE_TO is set: then the summarised mails are moved
+there after the digest has been delivered.
 It is delivered by mail (SMTP_* and MAIL_TO set) and/or as an article in the
 "Published articles" feed of Tiny Tiny RSS (POST_TO_RSS=true).
 """
@@ -105,6 +107,7 @@ def accounts():
             "user": E["IMAP_USER" + end],
             "password": E.get("IMAP_PASSWORD" + end, ""),
             "folders": E.get("IMAP_FOLDERS" + end) or "INBOX",
+            "move_to": (E.get("MOVE_TO" + end) or E.get("MOVE_TO") or "").strip(),
         })
     return found
 
@@ -113,11 +116,16 @@ def recipients():
     return [a.strip() for a in E.get("MAIL_TO", "").split(",") if a.strip()]
 
 
+accounts_read = []  # filled by fetch(), with the UIDs of the summarised mails
+
+
 def fetch(since):
     """(pull requests, newsletters, problems) from all mailboxes. The same mail in two
     mailboxes counts once; a mailbox that fails is reported and the others still count."""
     prs, letters, seen, problems = {}, [], set(), []
-    for account in accounts():
+    accounts_read[:] = accounts()
+    for account in accounts_read:
+        account["done"] = {}  # folder -> UIDs of the summarised mails, moved after delivery
         try:
             fetch_account(account, since, prs, letters, seen)
         except Exception as err:
@@ -149,6 +157,8 @@ def fetch_account(account, since, prs, letters, seen):
                 is_pr = address.lower().endswith("bitbucket.org")
                 if not is_pr and not head.get("List-Unsubscribe"):
                     continue
+                # moved too if it is a copy of a mail already in the digest
+                account["done"].setdefault(folder.strip(), []).append(uid.decode())
                 key = header(head, "Message-ID") or f"{account['user']}/{folder}/{uid}"
                 if key in seen:
                     continue
@@ -169,6 +179,45 @@ def fetch_account(account, since, prs, letters, seen):
                 prs.setdefault(m.group(0) if m else subject, {
                     "title": subject, "repo": m.group(2) if m else "", "link": item["link"], "mails": [],
                 })["mails"].append(item)
+
+
+def quote(folder):
+    return '"' + folder.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def move_done(problems):
+    """After delivery: move the summarised mails of each mailbox to its MOVE_TO folder"""
+    for account in accounts_read:
+        target, done = account["move_to"], account.get("done")
+        if not target or not done:
+            continue
+        try:
+            with imaplib.IMAP4_SSL(account["host"], account["port"],
+                                   ssl_context=ssl.create_default_context(), timeout=60) as box:
+                box.login(account["user"], account["password"])
+                box.create(quote(target))  # fails harmlessly if it already exists
+                can_move = "MOVE" in box.capabilities
+                count = 0
+                for folder, uids in done.items():
+                    if folder == target:
+                        continue
+                    ok, _ = box.select(quote(folder))
+                    if ok != "OK":
+                        raise RuntimeError(f"mail folder {folder!r} not found")
+                    uidset = ",".join(uids)
+                    if can_move:
+                        ok, answer = box.uid("MOVE", uidset, quote(target))
+                    else:  # older servers: copy, then mark as deleted (not expunged)
+                        ok, answer = box.uid("COPY", uidset, quote(target))
+                        if ok == "OK":
+                            box.uid("STORE", uidset, "+FLAGS", "(\\Deleted)")
+                    if ok != "OK":
+                        raise RuntimeError(f"could not move to {target!r}: {answer}")
+                    count += len(uids)
+                log(f"moved {count} mails of {account['user']} to {target}")
+        except Exception as err:
+            log(f"moving mails of {account['user']}:", repr(err))
+            problems.append(f"Mails of {account['user']} could not be moved: {err}")
 
 
 # --- The local model ---
@@ -457,6 +506,8 @@ def run(preview=False):
                 s.login(E["SMTP_USER"], E["SMTP_PASSWORD"])
                 s.send_message(msg)
             log("digest sent")
+        # only now, so nothing disappears from the inbox without being in a digest
+        move_done([])
     if not preview:
         with open(STATE, "w") as f:
             f.write(str(now.timestamp()))

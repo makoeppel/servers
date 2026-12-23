@@ -172,6 +172,8 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   It can read several mailboxes (`IMAP_USER_2`, `IMAP_PASSWORD_2`, ... in its `.env`) and
   send to several addresses (`MAIL_TO=a@example.com,b@example.com`). With `POST_TO_RSS=true`
   it also (or only) appears as an article in Tiny Tiny RSS, under "Published articles".
+  With `MOVE_TO=Cleaned` the mails it summarised are moved to that folder once the digest
+  is delivered; other mails stay where they are.
   For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one
   overview per feed category, so sort your feeds into categories there. Articles stay unread.
 - **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.

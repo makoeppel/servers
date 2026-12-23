@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs scripts/server-check.sh with a daily timer (04:15) on this server.
+# Installs scripts/server-check.sh with a daily timer (04:15 Berlin time) on this server.
 # Usage, as root: scripts/install-server-check.sh NAME GOTIFY_URL GOTIFY_APP_TOKEN
 # The token belongs to a Gotify application, one per server (Gotify > Apps).
 set -euo pipefail
@@ -26,7 +26,7 @@ cat > /etc/systemd/system/server-check.timer <<'EOF'
 Description=Daily server report to Gotify
 
 [Timer]
-OnCalendar=*-*-* 04:15
+OnCalendar=*-*-* 04:15 Europe/Berlin
 RandomizedDelaySec=5m
 Persistent=true
 
@@ -36,4 +36,4 @@ EOF
 systemctl daemon-reload
 systemctl enable --now server-check.timer >/dev/null
 systemctl start server-check.service
-journalctl -u server-check.service -n 1 --no-pager -o cat
+journalctl -u server-check.service -n 3 --no-pager -o cat | grep -m1 ": OS:" || true

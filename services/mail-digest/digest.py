@@ -29,6 +29,8 @@ POST_TO_RSS = E.get("POST_TO_RSS", "").lower() in ("1", "true", "yes")
 # Public address of Tiny Tiny RSS; each digest's link is made from it (one article per day)
 RSS_PUBLIC_URL = (E.get("RSS_PUBLIC_URL") or E.get("URL") or RSS_URL).rstrip("/")
 DIGEST_LINK = RSS_PUBLIC_URL + "/#digest-"
+# tt-rss categories left out of the news, e.g. the server messages (they have their own part)
+NEWS_SKIP = {c.strip().lower() for c in E.get("NEWS_SKIP", "Server").split(",") if c.strip()}
 PER_CATEGORY = 40   # articles the model reads per category
 MODEL = E.get("MODEL", "gemma4:e2b-it-qat")
 LANGUAGE = E.get("LANGUAGE", "English")
@@ -458,7 +460,14 @@ def fetch_news(since):
             continue
         # The very first run would otherwise bring up every stored article
         if last or a["updated"] >= since.timestamp():
-            groups.setdefault(category.get(int(a["feed_id"]), "Other"), []).append(a)
+            name = category.get(int(a["feed_id"]), "Other")
+            if name.lower() in NEWS_SKIP:
+                continue
+            # Posts from Bluesky or Mastodon have no title: use the start of the text
+            if not a.get("title") or re.fullmatch(r"[\d\s:.\-TZ+]+", a["title"]):
+                text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", a.get("excerpt") or ""))).strip()
+                a["title"] = (text[:90] + "…") if len(text) > 90 else text or "(post)"
+            groups.setdefault(name, []).append(a)
     return groups, newest
 
 

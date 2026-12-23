@@ -1,0 +1,32 @@
+# Every morning a local model summarises new pull request mails and newsletters
+# into one mail. No mail content leaves this server.
+name: mail-digest
+services:
+  digest-model:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    # Everything else on the server goes first when the CPU is busy
+    cpu_shares: 256
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - models:/root/.ollama
+  digest:
+    image: python:3.13-slim
+    restart: unless-stopped
+    command: ["python", "-u", "/digest.py"]
+    init: true
+    env_file: .env
+    environment:
+      OLLAMA_URL: http://digest-model:11434
+    volumes:
+      - ./digest.py:/digest.py:ro
+      - state:/state
+    depends_on: [digest-model]
+volumes:
+  state:
+  models:
+    labels:
+      # Several GB that can be downloaded again at any time
+      server-backup: skip

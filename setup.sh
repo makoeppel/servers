@@ -25,6 +25,12 @@ if [[ "${1:-}" == up ]]; then
     if [[ $app == diun ]] && grep -q '^GOTIFY_TOKEN=$' services/diun/.env; then
       die "add GOTIFY_TOKEN to services/diun/.env first (create an app in Gotify)"
     fi
+    if [[ $app == mail-digest ]] && grep -q '^IMAP_PASSWORD=$' services/mail-digest/.env; then
+      die "add IMAP_PASSWORD to services/mail-digest/.env first"
+    fi
+    if [[ $app == notes-to-deck ]] && grep -qE '^NC_(URL|USER|APP_PASSWORD)=$' services/notes-to-deck/.env; then
+      die "fill in services/notes-to-deck/.env first"
+    fi
     docker compose --project-directory "services/$app" up -d
   done
   exit
@@ -52,7 +58,7 @@ fill() { # replaces @NAME@ with the value from .env, @SECRET@ with a new passwor
   local line key out=
   while IFS= read -r line || [[ -n "$line" ]]; do
     while [[ "$line" == *@SECRET@* ]]; do line="${line/@SECRET@/$(openssl rand -hex 24)}"; done
-    for key in DOMAIN TZ SERVER_NAME SMTP_HOST SMTP_USER SMTP_PASSWORD MAIL_TO PHOTOS_PATH MUSIC_PATH; do
+    for key in DOMAIN TZ SERVER_NAME SMTP_HOST SMTP_USER SMTP_PASSWORD MAIL_TO PHOTOS_PATH MUSIC_PATH URL_NEXTCLOUD; do
       line="${line//"@$key@"/"${!key:-}"}"
     done
     out+="$line"$'\n'
@@ -71,6 +77,7 @@ if [[ ! -d services/home-assistant/config ]]; then
 fi
 
 # --- Caddy ---
+mkdir -p caddy
 {
   echo "# Made by setup.sh. Change .env and run it again instead of editing here."
   echo "# To put one of your own sites behind the VPN, add \"import vpn_only\" to it."
@@ -101,6 +108,7 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   card "Nextcloud" "fas fa-cloud" "${URL_NEXTCLOUD:-}"
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "To-do board" "fas fa-table-columns" "${URL_NEXTCLOUD%/}/index.php/apps/deck/"
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Calendar" "fas fa-calendar-days" "${URL_NEXTCLOUD%/}/index.php/apps/calendar/"
+  [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Notes" "fas fa-note-sticky" "${URL_NEXTCLOUD%/}/index.php/apps/notes/"
   card "Paperless" "fas fa-file-lines" "${URL_PAPERLESS:-}"
   card "Photos" "fas fa-image" "https://photos.$DOMAIN"
   card "Music" "fas fa-music" "https://music.$DOMAIN"

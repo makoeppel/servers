@@ -63,7 +63,8 @@ project)
   # All volumes the project uses, including ones made outside of compose
   mapfile -t vols < <(awk -F'|' -v p="$project" '
     FNR == NR { if ($1 == p && $2 == "volume") used[$3] = 1; next }
-    ($4 == p || $1 in used) && $2 == "local"' "$TMP/mounts" "$TMP/volumes")
+    ($4 == p || $1 in used) && $2 == "local"' "$TMP/mounts" "$TMP/volumes" |
+    awk -F'|' 'FNR == NR { saved[$0] = 1; next } $3 in saved' "$TMP/paths" -)
 
   # First check everything, then write
   for d in "${dirs[@]}"; do

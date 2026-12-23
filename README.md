@@ -25,8 +25,10 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 | hass | Home Assistant | Smart home | yes |
 | gotify | Gotify | Push messages | no |
 | spliit | Spliit | Shared expenses | no |
+| – | Mail digest | Morning summary of pull requests and newsletters, local model | – |
 | – | Diun | Mail and push when an image has an update | – |
 | Nextcloud | Deck | Kanban board | as Nextcloud |
+| Nextcloud | Notes | Notes; `#todo` puts a note on the board | as Nextcloud |
 | Nextcloud | Calendar | Calendar, syncs with iOS | as Nextcloud |
 
 ## Setup
@@ -60,7 +62,7 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
    ```
 
 7. Open Actual, n8n and Home Assistant right away: the first visitor sets the password.
-8. Kanban board and calendar: in Nextcloud, install the apps Deck and Calendar.
+8. Kanban board and calendar: in Nextcloud, install the apps Deck, Notes and Calendar.
 
 ## VPN only
 
@@ -76,6 +78,20 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 
 These have to stay public: mail, Matrix (other servers connect to it), Jitsi for guests,
 and Nextcloud if you share links.
+
+## Notes and the Kanban board
+
+Write notes in the Nextcloud Notes app, in the browser or with "Nextcloud Notes" on the
+phone. Put `#todo` anywhere in a note and a card with the text and a link to the note
+appears on your Deck board a few minutes later. The note's first line becomes the title.
+
+1. In Deck, create a board called `Personal` with at least one list.
+2. In Nextcloud > personal settings > Security, create an app password.
+3. Fill in `services/notes-to-deck/.env`. `TAGS` decides which tag goes to which board.
+4. `./setup.sh up notes-to-deck`
+
+Each note gives one card per tag. Editing the note later does not change the card, and
+moving or deleting the card does not change the note.
 
 ## Calendar on the iPhone
 
@@ -104,6 +120,11 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
 - **Home Assistant** cannot find devices at home from a remote server. Connect your home
   network with WireGuard, or run it on a small box at home.
 - **Spliit** has no login: whoever has a group's link can see and edit it.
+- **Mail digest** starts a local model at 05:00 and mails you the result. It needs about 8 GB
+  of free memory while it runs and 7 GB of disk. Put the mailbox password into
+  `services/mail-digest/.env`, start it with `./setup.sh up mail-digest`, wait for
+  "download finished" in `docker compose logs -f digest`, then try it without sending:
+  `docker compose exec digest python /digest.py --preview`
 - **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.
 
 ## Updating an app

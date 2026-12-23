@@ -115,7 +115,11 @@ while IFS='|' read -r _ _ files env; do
   IFS=, read -ra list <<< "$files,$env"; for f in "${list[@]}"; do add "$f"; done
 done < "$STAGE/manifest/projects"
 while IFS='|' read -r _ type _ src; do [[ "$type" == bind ]] && add "$src"; done < "$STAGE/manifest/mounts"
-while IFS='|' read -r _ driver mp _; do [[ "$driver" == local ]] && add "$mp"; done < "$STAGE/manifest/volumes"
+while IFS='|' read -r name driver mp _; do
+  # volumes labelled server-backup=skip hold data that can be downloaded again
+  [[ "$(docker volume inspect "$name" --format '{{index .Labels "server-backup"}}')" == skip ]] && continue
+  [[ "$driver" == local ]] && add "$mp"
+done < "$STAGE/manifest/volumes"
 for p in ${EXTRA_PATHS:-}; do add "$p"; done
 printf '%s\n' "${PATHS[@]}" | sort -u > "$STAGE/manifest/paths"
 

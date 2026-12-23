@@ -1,0 +1,14 @@
+# Turns tagged Nextcloud notes into cards on a Deck board.
+name: notes-to-deck
+services:
+  notes-to-deck:
+    image: python:3.13-slim
+    restart: unless-stopped
+    command: ["python", "-u", "/sync.py"]
+    init: true
+    env_file: .env
+    volumes:
+      - ./sync.py:/sync.py:ro
+      - state:/state
+volumes:
+  state:

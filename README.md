@@ -192,6 +192,26 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   workflows between 05:00 and about 06:30. More models:
   `docker compose exec digest-model ollama pull NAME` in `services/mail-digest`.
 
+## Server reports
+
+Each server sends its state to Gotify, one Gotify application per server with
+"server" in its description:
+
+- `scripts/server-check.sh`, daily at 04:15: pending Ubuntu updates (and how many are
+  security updates), a needed reboot, disks at 90 % or more, unhealthy containers.
+  Install it on a server with
+  `scripts/install-server-check.sh NAME https://gotify.DOMAIN APP_TOKEN` (as root).
+- diun (`services/diun`), daily at 04:00: new images of the running containers. For another
+  server, copy the folder there with a `.env` (its own `SERVER_NAME` and app token) and run
+  `docker compose up -d`. It reports images that change from then on, not the ones that
+  were already outdated when it started.
+
+You see the messages in the Gotify app, as the feed `https://gotify.DOMAIN/rss/FEED_TOKEN`
+(`services/gotify/.env`, subscribed in Tiny Tiny RSS) and in the "Servers" part of the
+morning digest, which marks a server with ⚠ if it has updates, needs a reboot or did not
+report for 26 hours. Servers without reports can be listed there with `SERVERS_UNMONITORED`.
+Nothing is updated automatically.
+
 ## Updating an app
 
 ```bash

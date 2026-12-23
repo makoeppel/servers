@@ -12,6 +12,20 @@ services:
     volumes:
       - data:/app/data
     networks: [proxy]
+  # The messages as an RSS feed at https://gotify.DOMAIN/rss/FEED_TOKEN (for Tiny Tiny RSS)
+  gotify-rss:
+    image: python:3.13-slim
+    restart: unless-stopped
+    command: ["python", "-u", "/feed.py"]
+    environment:
+      URL: ${URL:-}
+      FEED_TOKEN: ${FEED_TOKEN}
+      GOTIFY_CLIENT_TOKEN: ${GOTIFY_CLIENT_TOKEN:-}
+    volumes:
+      - ./feed.py:/feed.py:ro
+    ports: ["127.0.0.1:8312:8080"]
+    depends_on: [gotify]
+    networks: [proxy]
 volumes:
   data:
 networks:

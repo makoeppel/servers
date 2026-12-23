@@ -64,6 +64,7 @@ kitchenowl:kitchenowl:kitchenowl:8080:8310:/
 # Extra paths of an app that go to another container. name:path:container:port:local port
 ROUTES="
 spliit:/spliit-uploads/*:spliit-s3:8333:8311
+gotify:/rss/*:gotify-rss:8080:8312
 "
 ALL_NAMES="$(for app in $APPS; do echo "${app%%:*}"; done | xargs)"
 ENABLED="${ENABLED:-$ALL_NAMES}"

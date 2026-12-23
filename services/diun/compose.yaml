@@ -1,5 +1,6 @@
-# Watches every running container and reports new images by mail and Gotify.
-# It only reports. You decide when to update.
+# Watches every running container and reports new images to Gotify, at 04:00 so that
+# the morning digest has them. It only reports. You decide when to update.
+# Runs on any server with Docker: copy this folder with its .env there.
 name: diun
 services:
   diun:
@@ -9,19 +10,15 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ}
-      DIUN_WATCH_SCHEDULE: "0 7 * * *"
+      DIUN_WATCH_SCHEDULE: "0 4 * * *"
       DIUN_WATCH_JITTER: 30s
       DIUN_PROVIDERS_DOCKER: "true"
       DIUN_PROVIDERS_DOCKER_WATCHBYDEFAULT: "true"
-      DIUN_NOTIF_MAIL_HOST: ${SMTP_HOST}
-      DIUN_NOTIF_MAIL_PORT: 587
-      DIUN_NOTIF_MAIL_USERNAME: ${SMTP_USER}
-      DIUN_NOTIF_MAIL_PASSWORD: ${SMTP_PASSWORD}
-      DIUN_NOTIF_MAIL_FROM: ${SMTP_USER}
-      DIUN_NOTIF_MAIL_TO: ${MAIL_TO}
       DIUN_NOTIF_GOTIFY_ENDPOINT: ${GOTIFY_URL}
       DIUN_NOTIF_GOTIFY_TOKEN: ${GOTIFY_TOKEN}
       DIUN_NOTIF_GOTIFY_PRIORITY: 5
+    # about 20 MB; keep it small on small servers
+    mem_limit: 128m
     volumes:
       - data:/data
       - /var/run/docker.sock:/var/run/docker.sock

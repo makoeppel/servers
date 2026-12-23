@@ -36,6 +36,11 @@ OLLAMA = E.get("OLLAMA_URL", "http://digest-model:11434")
 MAX_MINUTES = int(E.get("MAX_MINUTES", "90"))
 # Senders whose unread mails always count as priority: addresses or domains, comma separated
 PRIORITY_FROM = [a.strip().lower() for a in E.get("PRIORITY_FROM", "").split(",") if a.strip()]
+# Server reports in Gotify (scripts/server-check.sh, diun): apps whose description says "server"
+GOTIFY = E.get("GOTIFY_INTERNAL", "http://gotify").rstrip("/")
+GOTIFY_CLIENT_TOKEN = E.get("GOTIFY_CLIENT_TOKEN", "")
+# Servers without reports, still listed: "Name (address); Name (address)"
+UNMONITORED = [x.strip() for x in E.get("SERVERS_UNMONITORED", "").split(";") if x.strip()]
 PR_LINK = re.compile(r"https://bitbucket\.org/([\w.-]+)/([\w.-]+)/pull-requests/(\d+)")
 
 
@@ -314,6 +319,41 @@ def rss_login():
             time.sleep(30)
 
 
+def gotify(path):
+    req = urllib.request.Request(GOTIFY + path, headers={"X-Gotify-Key": GOTIFY_CLIENT_TOKEN})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def gotify_date(text):
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text).replace("Z", "+00:00")
+    return datetime.fromisoformat(text)
+
+
+def fetch_servers(since):
+    """Per server: its newest "OS:" report and the new images reported since `since`"""
+    servers = []
+    if GOTIFY_CLIENT_TOKEN:
+        messages = gotify("/message?limit=300")["messages"]  # newest first
+        for app in gotify("/application"):
+            if "server" not in (app.get("description") or "").lower():
+                continue
+            mine = [m for m in messages if m["appid"] == app["id"]]
+            report = next((m for m in mine if m["title"].startswith("OS:")), None)
+            images = sorted({m["title"] for m in mine
+                             if not m["title"].startswith("OS:") and gotify_date(m["date"]) >= since})
+            if report is None:
+                status, bad = "no report yet", True
+            elif gotify_date(report["date"]) < datetime.now(timezone.utc) - timedelta(hours=26):
+                status, bad = f"no report since {gotify_date(report['date']).astimezone():%d.%m. %H:%M}", True
+            else:
+                status = report["title"][3:].strip()
+                bad = status != "up to date"
+            servers.append({"name": app["name"], "status": status, "bad": bad, "images": images})
+    servers += [{"name": name, "status": "not monitored", "bad": False, "images": []} for name in UNMONITORED]
+    return servers
+
+
 def is_digest(article):
     return (article.get("link") or "").startswith(DIGEST_LINK)
 
@@ -500,7 +540,7 @@ def build(prs, letters, news, others=()):
     return notes, urgent
 
 
-def render(prs, letters, news, notes, urgent=()):
+def render(prs, letters, news, notes, urgent=(), servers=()):
     esc = html.escape
     plain, rich = [], ['<div style="font-family:sans-serif;max-width:640px;line-height:1.45">']
 
@@ -518,6 +558,10 @@ def render(prs, letters, news, notes, urgent=()):
         rich.append(f"<p><i>{esc(n)}</i></p>")
     if urgent:  # stay in the inbox
         section("Handle first", [(u["subject"], f"{u['kind']} · {u['from']}", u["link"], u["why"]) for u in urgent])
+    if servers:
+        section("Servers", [(
+            ("⚠ " if s["bad"] else "") + s["name"], s["status"], None,
+            ("New images: " + ", ".join(s["images"])) if s["images"] else None) for s in servers])
     if prs:
         section("Pull requests", [(
             p["title"],
@@ -558,7 +602,13 @@ def run(preview=False, unread=False):
     prs, letters, others, problems = fetch(None if unread else since)
     log(f"{len(prs)} pull requests, {len(letters)} newsletters, {len(others)} other unread mails "
         + ("unread" if unread else f"since {since.astimezone():%F %H:%M}"))
-    news, newest = [], None
+    news, newest, servers = [], None, []
+    if not unread and (GOTIFY_CLIENT_TOKEN or UNMONITORED):
+        try:
+            servers = fetch_servers(since)
+        except Exception as err:
+            log("servers:", repr(err))
+            problems.append(f"Server reports could not be read from Gotify: {err}.")
     if RSS_PASSWORD and not unread:
         try:
             groups, newest = fetch_news(since)
@@ -569,8 +619,8 @@ def run(preview=False, unread=False):
             problems.append(f"News could not be read: {err}.")
     notes, urgent = build(prs, letters, news, others) if prs or letters or news or others else ([], [])
     log(f"{len(urgent)} to handle first")
-    if prs or letters or news or problems or urgent:
-        plain, rich = render(prs, letters, news, problems + notes, urgent)
+    if prs or letters or news or problems or urgent or servers:
+        plain, rich = render(prs, letters, news, problems + notes, urgent, servers)
         if preview:
             print(plain)
             return

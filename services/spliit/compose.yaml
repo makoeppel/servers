@@ -1,0 +1,34 @@
+name: spliit
+services:
+  spliit-db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      # Named volume: avoids the "Operation not permitted" errors that a
+      # mounted folder can cause
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  spliit:
+    image: ghcr.io/spliit-app/spliit:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:8306:3000"]
+    environment:
+      POSTGRES_PRISMA_URL: postgresql://postgres:${DB_PASSWORD}@spliit-db
+      POSTGRES_URL_NON_POOLING: postgresql://postgres:${DB_PASSWORD}@spliit-db
+      BASE_URL: ${URL}
+      DEFAULT_CURRENCY_CODE: EUR
+    depends_on:
+      spliit-db:
+        condition: service_healthy
+    networks: [default, proxy]
+volumes:
+  db:
+networks:
+  proxy:
+    external: true

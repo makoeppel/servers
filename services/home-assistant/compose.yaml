@@ -1,0 +1,14 @@
+name: home-assistant
+services:
+  home-assistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    restart: unless-stopped
+    ports: ["127.0.0.1:8309:8123"]
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./config:/config
+    networks: [proxy]
+networks:
+  proxy:
+    external: true

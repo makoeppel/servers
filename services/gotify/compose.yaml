@@ -1,0 +1,19 @@
+name: gotify
+services:
+  gotify:
+    image: gotify/server:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:8302:80"]
+    environment:
+      TZ: ${TZ}
+      GOTIFY_DEFAULTUSER_NAME: admin
+      GOTIFY_DEFAULTUSER_PASS: ${GOTIFY_ADMIN_PASSWORD}
+      GOTIFY_REGISTRATION: "false"
+    volumes:
+      - data:/app/data
+    networks: [proxy]
+volumes:
+  data:
+networks:
+  proxy:
+    external: true

@@ -1,0 +1,19 @@
+name: navidrome
+services:
+  navidrome:
+    image: deluan/navidrome:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:8308:4533"]
+    environment:
+      TZ: ${TZ}
+      ND_BASEURL: ${URL}
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+    volumes:
+      - data:/data
+      - ${MUSIC_PATH}:/music:ro
+    networks: [proxy]
+volumes:
+  data:
+networks:
+  proxy:
+    external: true

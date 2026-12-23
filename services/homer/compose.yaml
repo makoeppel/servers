@@ -1,0 +1,14 @@
+name: homer
+services:
+  homer:
+    image: b4bz/homer:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:8301:8080"]
+    volumes:
+      - ./config.yml:/www/assets/config.yml:ro
+    environment:
+      INIT_ASSETS: "0"
+    networks: [proxy]
+networks:
+  proxy:
+    external: true

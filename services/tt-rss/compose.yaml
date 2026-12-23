@@ -1,0 +1,53 @@
+name: tt-rss
+services:
+  ttrss-db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ttrss
+      POSTGRES_DB: ttrss
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql
+  ttrss-app:
+    image: ghcr.io/tt-rss/tt-rss:latest
+    restart: unless-stopped
+    environment: &env
+      TZ: ${TZ}
+      TTRSS_DB_HOST: ttrss-db
+      TTRSS_DB_USER: ttrss
+      TTRSS_DB_NAME: ttrss
+      TTRSS_DB_PASS: ${DB_PASSWORD}
+      TTRSS_SELF_URL_PATH: ${URL}
+      # Delete articles after 10 days, read or unread. Starred articles stay.
+      TTRSS_FORCE_ARTICLE_PURGE: "10"
+      ADMIN_USER_PASS: ${ADMIN_PASSWORD}
+    volumes:
+      - app:/var/www/html
+    depends_on: [ttrss-db]
+  ttrss-updater:
+    image: ghcr.io/tt-rss/tt-rss:latest
+    restart: unless-stopped
+    command: /opt/tt-rss/updater.sh
+    environment: *env
+    volumes:
+      - app:/var/www/html
+    depends_on: [ttrss-app]
+  ttrss-web:
+    image: ghcr.io/tt-rss/tt-rss-web-nginx:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:8303:80"]
+    environment:
+      APP_UPSTREAM: ttrss-app
+      APP_WEB_ROOT: /var/www/html/tt-rss
+      APP_BASE: ""
+    volumes:
+      - app:/var/www/html:ro
+    depends_on: [ttrss-app]
+    networks: [default, proxy]
+volumes:
+  db:
+  app:
+networks:
+  proxy:
+    external: true

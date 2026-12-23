@@ -1,0 +1,8 @@
+# secrets and generated files: this repository is public
+.env
+*.env
+!*.env.example
+caddy/new-services.caddy
+services/homer/config.yml
+.import/
+services/home-assistant/config/

@@ -1,0 +1,14 @@
+name: actual
+services:
+  actual:
+    image: actualbudget/actual-server:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:8304:5006"]
+    volumes:
+      - data:/data
+    networks: [proxy]
+volumes:
+  data:
+networks:
+  proxy:
+    external: true

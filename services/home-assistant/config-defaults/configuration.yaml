@@ -1,0 +1,15 @@
+# Copied to config/ by setup.sh on first use. Edit the copy in config/.
+default_config:
+
+# Read on the first start only. After that Home Assistant ignores this block and
+# shows a repair notice: delete the block then, the setting itself is kept.
+http:
+  use_x_forwarded_for: true
+  # Caddy reaches Home Assistant from a Docker address
+  trusted_proxies:
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml

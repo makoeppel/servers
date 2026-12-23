@@ -1,0 +1,53 @@
+# If you already run PhotoPrism somewhere, do not start this one. Move the
+# existing one with backup/restore.sh instead (see MIGRATION.md).
+name: photoprism
+services:
+  photoprism:
+    image: photoprism/photoprism:latest
+    restart: unless-stopped
+    stop_grace_period: 15s
+    working_dir: /photoprism
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    ports: ["127.0.0.1:8307:2342"]
+    environment:
+      PHOTOPRISM_ADMIN_USER: admin
+      PHOTOPRISM_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      PHOTOPRISM_AUTH_MODE: password
+      PHOTOPRISM_SITE_URL: ${URL}/
+      PHOTOPRISM_DISABLE_TLS: "true"
+      PHOTOPRISM_DEFAULT_TLS: "false"
+      # Keeps your photo folder untouched. Uploading in PhotoPrism is off.
+      PHOTOPRISM_READONLY: "true"
+      PHOTOPRISM_INDEX_SCHEDULE: "@every 3h"
+      PHOTOPRISM_DATABASE_DRIVER: mysql
+      PHOTOPRISM_DATABASE_SERVER: photoprism-db:3306
+      PHOTOPRISM_DATABASE_NAME: photoprism
+      PHOTOPRISM_DATABASE_USER: photoprism
+      PHOTOPRISM_DATABASE_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ${PHOTOS_PATH}:/photoprism/originals:ro
+      - storage:/photoprism/storage
+    depends_on: [photoprism-db]
+    networks: [default, proxy]
+  photoprism-db:
+    image: mariadb:12.3
+    restart: unless-stopped
+    stop_grace_period: 15s
+    command: --innodb-buffer-pool-size=512M --transaction-isolation=READ-COMMITTED --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --max-connections=512 --innodb-rollback-on-timeout=OFF --innodb-lock-wait-timeout=120
+    environment:
+      MARIADB_AUTO_UPGRADE: "1"
+      MARIADB_INITDB_SKIP_TZINFO: "1"
+      MARIADB_DATABASE: photoprism
+      MARIADB_USER: photoprism
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - db:/var/lib/mysql
+volumes:
+  storage:
+  db:
+networks:
+  proxy:
+    external: true

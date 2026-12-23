@@ -1,0 +1,38 @@
+name: n8n
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION}
+    restart: unless-stopped
+    ports: ["127.0.0.1:8305:5678"]
+    environment:
+      TZ: ${TZ}
+      GENERIC_TIMEZONE: ${TZ}
+      N8N_HOST: ${HOST}
+      N8N_PROTOCOL: https
+      N8N_WEBHOOK_URL: https://${HOST}/
+      N8N_PROXY_HOPS: 1
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN}
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+    volumes:
+      - data:/home/node/.n8n
+    labels:
+      # The version is pinned, so have Diun look for newer 3.x tags
+      diun.watch_mode: semver
+      diun.include_tags: ^3\.\d+\.\d+$$
+    networks: [default, proxy]
+  n8n-runner:
+    image: n8nio/runners:${N8N_VERSION}
+    restart: unless-stopped
+    environment:
+      N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN}
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+    labels:
+      diun.enable: "false"
+    depends_on: [n8n]
+volumes:
+  data:
+networks:
+  proxy:
+    external: true

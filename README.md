@@ -1,0 +1,135 @@
+# Servers
+
+Everything that runs on my server, as Docker Compose projects behind Caddy.
+**This repository is public.** Passwords live in `.env` files, which git ignores.
+
+| Folder | What it is |
+|---|---|
+| `services/` | One folder per app |
+| `setup.sh` | Creates passwords, the Caddy file and the front page from `.env` |
+| `backup/` | Nightly backup to both Storage Boxes, and restore on any server |
+| `hosts/` | Settings of the existing servers, made by `scripts/import_config.sh` |
+| `duplicati/` | The earlier backup. Keep it until a restore from `backup/` has worked |
+| [MIGRATION.md](MIGRATION.md) | Moving all servers onto one |
+
+## Apps
+
+| Address | App | For | VPN only |
+|---|---|---|---|
+| home | Homer | Front page | yes |
+| budget | Actual Budget | Bank accounts and spending | yes |
+| n8n | n8n | Mail workflows | yes |
+| rss | Tiny Tiny RSS | News, kept for 10 days | yes |
+| photos | PhotoPrism | Photos | yes |
+| music | Navidrome | Music streaming | yes |
+| hass | Home Assistant | Smart home | yes |
+| gotify | Gotify | Push messages | no |
+| spliit | Spliit | Shared expenses | no |
+| – | Diun | Mail and push when an image has an update | – |
+| Nextcloud | Deck | Kanban board | as Nextcloud |
+| Nextcloud | Calendar | Calendar, syncs with iOS | as Nextcloud |
+
+## Setup
+
+1. Create DNS A records for the addresses above. Do not add AAAA records for the
+   VPN-only ones unless the VPN also carries IPv6: phones would go around the VPN.
+2. Check space first: `df -h`. Allow at least 20 GB free for the images.
+3. Fill in the settings and create everything:
+
+   ```bash
+   cp .env.example .env
+   nano .env
+   ./setup.sh
+   ```
+
+4. Connect Caddy.
+   - **Caddy in Docker:** connect it to the shared network with
+     `docker network connect proxy CADDY_CONTAINER`, and add the `proxy` network to its
+     compose file so it stays. Mount `caddy/new-services.caddy` into the container.
+   - **Caddy on the host:** nothing to connect.
+
+   Then add `import /path/to/new-services.caddy` to the Caddyfile and reload Caddy.
+5. Start Gotify, log in as `admin` (password in `services/gotify/.env`), create an
+   application and put its token into `services/diun/.env`.
+6. Start the rest, a few at a time:
+
+   ```bash
+   ./setup.sh up gotify diun homer
+   ./setup.sh up actual spliit tt-rss navidrome
+   ./setup.sh up n8n photoprism home-assistant
+   ```
+
+7. Open Actual, n8n and Home Assistant right away: the first visitor sets the password.
+8. Kanban board and calendar: in Nextcloud, install the apps Deck and Calendar.
+
+## VPN only
+
+`VPN_ONLY` in `.env` lists the apps that answer only to `VPN_IPS`. Everyone else gets a
+403. Run `./setup.sh` and reload Caddy after a change.
+
+- The phone or laptop must send traffic for this server through the tunnel: its
+  WireGuard `AllowedIPs` needs `0.0.0.0/0` or this server's public IP as `/32`.
+- To protect an existing site (Paperless, Duplicati), add `import vpn_only` to its block.
+- Getting a 403 inside the VPN? Look up the address Caddy sees in its access log and
+  add that to `VPN_IPS`. Never add a whole Docker range without checking that outside
+  visitors do not appear with a Docker address too.
+
+These have to stay public: mail, Matrix (other servers connect to it), Jitsi for guests,
+and Nextcloud if you share links.
+
+## Calendar on the iPhone
+
+Nextcloud is already a calendar server, so there is no extra container.
+
+1. Nextcloud > personal settings > Security: create an app password for the phone.
+2. iPhone settings > Apps > Calendar > Calendar Accounts > Add Account > Other >
+   Add CalDAV Account. Enter the server, your Nextcloud user name and the app password.
+3. If it does not find the account, use the full address as server:
+   `https://YOUR-NEXTCLOUD/remote.php/dav/principals/users/USERNAME/`
+
+Changes sync both ways. Calendars are shared with other people in the Nextcloud calendar.
+Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
+
+## Notes per app
+
+- **Actual Budget** gets transactions from European banks through Enable Banking, which
+  is free for your own accounts. Redirect address:
+  `https://budget.DOMAIN/enablebanking/auth_callback`. You start a sync with a click, and
+  the bank asks for new approval at least every 90 days.
+- **Tiny Tiny RSS** deletes articles, read or unread, 10 days after they were last seen in
+  their feed. Star an article to keep it.
+- **PhotoPrism** reads `PHOTOS_PATH` without changing it. Upload through Nextcloud.
+- **Navidrome** plays the files in `MUSIC_PATH`. It has no catalogue of its own. Use any
+  Subsonic app on the phone.
+- **Home Assistant** cannot find devices at home from a remote server. Connect your home
+  network with WireGuard, or run it on a small box at home.
+- **Spliit** has no login: whoever has a group's link can see and edit it.
+- **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.
+
+## Updating an app
+
+```bash
+cd services/NAME && docker compose pull && docker compose up -d
+```
+
+## Backup
+
+On each server, as root: `backup/install.sh`, then follow what it prints.
+It saves all volumes, mounted folders and compose folders, plus a dump of every Postgres
+and MariaDB database. Kept: 7 daily, 4 weekly, 6 monthly.
+
+Read the output of the first run. `SKIPPED` marks folders it did not save, such as
+data that lies on a network drive.
+
+```bash
+server-backup                             # run now
+server-restore list SERVER                # what is in there
+server-restore project SERVER PROJECT     # bring one back
+server-restore dumps SERVER /tmp/dumps    # only the database dumps
+```
+
+A nightly copy of a running database's files may be inconsistent. After a crash, restore
+the project and, if its database does not start, load the dump into an empty one.
+
+Not included: virtual machines such as Android. Shut the VM down and add its disk image
+to `EXTRA_PATHS`, or export it now and then.

@@ -6,11 +6,11 @@ services:
     image: ollama/ollama:latest
     restart: unless-stopped
     # Everything else on the server goes first when the CPU is busy, and the model never
-    # gets more than 3 cores or 5 GB (the Android emulator needs ~5 GB too), so the server stays responsive
+    # gets more than 3 cores or 6 GB (the Android emulator needs ~5 GB too), so the server stays responsive
     cpu_shares: 256
     cpus: ${MODEL_CPUS:-3}
-    mem_limit: ${MODEL_MEMORY:-5g}
-    memswap_limit: ${MODEL_MEMORY:-5g}
+    mem_limit: ${MODEL_MEMORY:-6g}
+    memswap_limit: ${MODEL_MEMORY:-6g}
     environment:
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_NUM_PARALLEL: "1"

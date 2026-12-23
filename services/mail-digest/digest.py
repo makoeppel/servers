@@ -41,6 +41,10 @@ GOTIFY = E.get("GOTIFY_INTERNAL", "http://gotify").rstrip("/")
 GOTIFY_CLIENT_TOKEN = E.get("GOTIFY_CLIENT_TOKEN", "")
 # Servers without reports, still listed: "Name (address); Name (address)"
 UNMONITORED = [x.strip() for x in E.get("SERVERS_UNMONITORED", "").split(";") if x.strip()]
+# "[Bitbucket] Pipeline für BRANCH ist für COMMIT (team/repo) fehlgeschlagen" and the English form
+PIPELINE = re.compile(r"Pipeline (?:für|for) (\S+) .*?\(([\w.-]+)/([\w.-]+)\)", re.I)
+# A pull request that is finished needs nothing from the reader
+PR_DONE = re.compile(r"\b(merged|zusammengeführt|gemergt|declined|abgelehnt)\b", re.I)
 PR_LINK = re.compile(r"https://bitbucket\.org/([\w.-]+)/([\w.-]+)/pull-requests/(\d+)")
 
 
@@ -202,9 +206,18 @@ def fetch_account(account, since, prs, letters, others, seen):
                 if not is_pr:
                     letters.append(item)
                     continue
+                subject = re.sub(r"^((re|aw|fwd?|betreff)\s*:\s*)+", "", item["subject"], flags=re.I)
+                item["subject"] = subject
+                failed = PIPELINE.search(subject)
+                if failed:  # one entry per branch, however many runs failed
+                    branch, repo = failed.group(1), failed.group(3)
+                    prs.setdefault(f"pipeline:{repo}:{branch}", {
+                        "title": f"Pipeline of {branch} failed", "repo": repo, "pipeline": True,
+                        "link": f"https://bitbucket.org/{failed.group(2)}/{repo}/pipelines", "mails": [],
+                    })["mails"].append(item)
+                    continue
                 m = PR_LINK.search(raw)
                 item["link"] = m.group(0) if m else None
-                subject = re.sub(r"^((re|aw|fwd?)\s*:\s*)+", "", item["subject"], flags=re.I)
                 prs.setdefault(m.group(0) if m else subject, {
                     "title": subject, "repo": m.group(2) if m else "", "link": item["link"], "mails": [],
                 })["mails"].append(item)
@@ -443,20 +456,26 @@ def summarise_news(news):
 
 
 # --- The digest ---
-URGENT_RULES = (
-    "A mail is a priority only if the reader personally has to act soon: a real person "
-    "waiting for an answer, a deadline or appointment, a payment that failed or is due, a "
-    "security warning or account problem, an official letter, a request addressed to the "
-    "reader by name. NOT a priority: advertising, offers, automatic receipts, order and "
-    "shipping confirmations, information without anything to do. When unsure: not a priority.")
 PR_FORMAT = {
     "type": "object", "required": ["summary", "priority", "why"], "properties": {
         "summary": {"type": "string"}, "priority": {"type": "boolean"}, "why": {"type": "string"}}}
+# Small models sort into fixed kinds much more reliably than they answer "is it urgent?"
+KINDS = {
+    "a person is waiting for my answer": True,
+    "a deadline or appointment I must keep": True,
+    "a payment failed, is overdue or must be made by me": True,
+    "a security warning I did not cause": True,
+    "a confirmation or receipt of something done": False,
+    "a reminder for something optional": False,
+    "information without anything to do": False,
+    "advertising or newsletter": False,
+}
 OTHERS_FORMAT = {
-    "type": "object", "required": ["priority"], "properties": {
-        "priority": {"type": "array", "items": {
-            "type": "object", "required": ["number", "why"],
-            "properties": {"number": {"type": "integer"}, "why": {"type": "string"}}}}}}
+    "type": "object", "required": ["mails"], "properties": {
+        "mails": {"type": "array", "items": {
+            "type": "object", "required": ["number", "kind", "todo"],
+            "properties": {"number": {"type": "integer"}, "kind": {"enum": list(KINDS)},
+                           "todo": {"type": "string"}}}}}}
 
 
 def keep(urgent, kind, item, why, link=None, wheres=()):
@@ -470,17 +489,23 @@ def check_others(batch, urgent):
     text = "\n\n".join(f"[{i}] From: {m['from']} <{m['address']}>\nSubject: {m['subject']}\n"
                         + re.sub(r"\s+", " ", m["text"])[:700] for i, m in enumerate(batch, 1))
     answer = json.loads(ask(
-        "These are unread mails, each with its number. List only those that are a priority, "
-        "each with its number and one short sentence on what the reader has to do. " + URGENT_RULES,
-        text, 600, OTHERS_FORMAT))
-    for u in answer["priority"]:
-        if 1 <= u["number"] <= len(batch):
+        "These are unread mails, each with its number. For every mail give its number, the kind "
+        "that fits best, and todo: one short sentence on what the reader has to do, if anything. "
+        "Automatic messages about something the reader did themselves (a payment sent, a ticket "
+        "bought, a login, a new passkey) are confirmations. Votes, surveys and offers are optional.",
+        text, 900, OTHERS_FORMAT))
+    for u in answer["mails"]:
+        if 1 <= u["number"] <= len(batch) and KINDS.get(u["kind"]):
             m = batch[u["number"] - 1]
             if all(x["subject"] != m["subject"] or x["from"] != m["from"] for x in urgent):
-                keep(urgent, "Mail", m, tidy(u["why"]), wheres=[m["where"]])
+                keep(urgent, "Mail", m, tidy(u["todo"]) or u["kind"].capitalize() + ".", wheres=[m["where"]])
 
 
 def summarise_pr(p, urgent):
+    if p.get("pipeline"):  # no model needed
+        n = len(p["mails"])
+        p["summary"] = f"{n} failed run" + "s" * (n > 1) + f", the last one: {p['mails'][-1]['subject']}"
+        return
     text = "\n\n".join(f"{m['from']}: {m['subject']}\n{m['text'][:3000]}" for m in p["mails"][-6:])
     answer = json.loads(ask(
         "These are notifications about one pull request, oldest first. summary: in one or two "
@@ -488,7 +513,8 @@ def summarise_pr(p, urgent):
         "if the reader is asked to review, to answer or to make changes, and has not done it yet. "
         "why: if priority, what the reader has to do, in one short sentence.", text, 400, PR_FORMAT))
     p["summary"] = tidy(answer["summary"])
-    if answer["priority"]:
+    finished = any(PR_DONE.search(m["subject"] + " " + m["text"][:500]) for m in p["mails"][-2:])
+    if answer["priority"] and not finished:
         keep(urgent, "Pull request", {"from": p["repo"] or "Bitbucket", "title": p["title"]},
              tidy(answer["why"]), p["link"], [m["where"] for m in p["mails"]])
 

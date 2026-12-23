@@ -18,17 +18,89 @@ services:
     image: ghcr.io/spliit-app/spliit:latest
     restart: unless-stopped
     ports: ["127.0.0.1:8306:3000"]
+    # The published image allows pictures only from a placeholder host, fixed when it
+    # was built. Put our own host in at every start, then start as usual.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        h="$${BASE_URL#*://}"; h="$${h%%/*}"
+        sed -i "s/minio\.example\.com/$$h/g" /usr/app/server.js
+        exec /bin/sh /usr/app/scripts/container-entrypoint.sh
     environment:
       POSTGRES_PRISMA_URL: postgresql://postgres:${DB_PASSWORD}@spliit-db
       POSTGRES_URL_NON_POOLING: postgresql://postgres:${DB_PASSWORD}@spliit-db
       BASE_URL: ${URL}
       DEFAULT_CURRENCY_CODE: EUR
+      # Pictures and receipts, stored in spliit-s3 below and served by Caddy
+      # at ${URL}/spliit-uploads/... (anyone with a picture's address can open it)
+      ENABLE_EXPENSE_DOCUMENTS: "true"
+      S3_UPLOAD_KEY: ${S3_UPLOAD_KEY}
+      S3_UPLOAD_SECRET: ${S3_UPLOAD_SECRET}
+      S3_UPLOAD_BUCKET: spliit-uploads
+      S3_UPLOAD_REGION: us-east-1
+      S3_UPLOAD_ENDPOINT: ${URL}
+      # Newer AWS libraries add a checksum to upload links that SeaweedFS rejects
+      AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+      AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+      # Receipt scanning and category guessing, with any OpenAI-compatible model
+      ENABLE_RECEIPT_EXTRACT: ${ENABLE_RECEIPT_EXTRACT:-false}
+      ENABLE_CATEGORY_EXTRACT: ${ENABLE_CATEGORY_EXTRACT:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_MODEL_RECEIPT_EXTRACT: ${OPENAI_MODEL_RECEIPT_EXTRACT:-}
+      OPENAI_MODEL_CATEGORY_EXTRACT: ${OPENAI_MODEL_CATEGORY_EXTRACT:-}
     depends_on:
       spliit-db:
         condition: service_healthy
     networks: [default, proxy]
+
+  # S3 storage for the pictures. Small (about 70 MB of memory).
+  spliit-s3:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    environment:
+      S3_UPLOAD_KEY: ${S3_UPLOAD_KEY}
+      S3_UPLOAD_SECRET: ${S3_UPLOAD_SECRET}
+    # Spliit may write with its key; everyone may read single pictures, nobody may list them
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/s3.json <<EOF
+        {"identities": [
+          {"name": "spliit", "actions": ["Admin", "Read", "Write", "List", "Tagging"],
+           "credentials": [{"accessKey": "$$S3_UPLOAD_KEY", "secretKey": "$$S3_UPLOAD_SECRET"}]},
+          {"name": "anonymous", "actions": ["Read:spliit-uploads"]}]}
+        EOF
+        chmod 644 /tmp/s3.json
+        exec /entrypoint.sh server -dir=/data -ip=spliit-s3 -ip.bind=0.0.0.0 \
+          -master.volumeSizeLimitMB=512 -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    ports: ["127.0.0.1:8311:8333"]
+    volumes:
+      - s3:/data
+    networks: [default, proxy]
+
+  # Creates the bucket on the first start, then stops
+  spliit-s3-init:
+    image: chrislusf/seaweedfs:4.59
+    restart: on-failure
+    depends_on: [spliit-s3]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for i in $$(seq 60); do
+          echo s3.bucket.list | weed shell -master=spliit-s3:9333 2>/dev/null | grep -q spliit-uploads && { echo "bucket ready"; exit 0; }
+          echo "s3.bucket.create -name spliit-uploads" | weed shell -master=spliit-s3:9333 >/dev/null 2>&1
+          sleep 5
+        done
+        echo "could not create the bucket"; exit 1
+    labels:
+      diun.enable: "false"
 volumes:
   db:
+  s3:
 networks:
   proxy:
     external: true

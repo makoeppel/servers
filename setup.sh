@@ -61,6 +61,10 @@ music:navidrome:navidrome:4533:8308
 hass:home-assistant:home-assistant:8123:8309
 kitchenowl:kitchenowl:kitchenowl:8080:8310
 "
+# Extra paths of an app that go to another container. name:path:container:port:local port
+ROUTES="
+spliit:/spliit-uploads/*:spliit-s3:8333:8311
+"
 ALL_NAMES="$(for app in $APPS; do echo "${app%%:*}"; done | xargs)"
 ENABLED="${ENABLED:-$ALL_NAMES}"
 for name in $VPN_ONLY $ENABLED; do
@@ -120,8 +124,17 @@ mkdir -p caddy
     # Nextcloud AIO's Caddy only gets port 443, so certificates come through TLS-ALPN
     if [[ "$CADDY_MODE" == aio ]]; then echo "https://$name.$DOMAIN:443 {"; else echo "$name.$DOMAIN {"; fi
     [[ " $VPN_ONLY " == *" $name "* ]] && echo "	import vpn_only"
-    if [[ "$CADDY_MODE" == host ]]; then echo "	reverse_proxy 127.0.0.1:$local_port"
-    else echo "	reverse_proxy $container:$port"; fi
+    target="$container:$port"; [[ "$CADDY_MODE" == host ]] && target="127.0.0.1:$local_port"
+    extra=0
+    # read line by line: the paths contain "*", which a plain for loop would expand
+    while IFS=: read -r rname path rcontainer rport rlocal; do
+      [[ -n "$rname" && "$rname" == "$name" ]] || continue
+      rtarget="$rcontainer:$rport"; [[ "$CADDY_MODE" == host ]] && rtarget="127.0.0.1:$rlocal"
+      printf '\thandle %s {\n\t\treverse_proxy %s\n\t}\n' "$path" "$rtarget"
+      extra=1
+    done <<< "$ROUTES"
+    if (( extra )); then printf '\thandle {\n\t\treverse_proxy %s\n\t}\n' "$target"
+    else echo "	reverse_proxy $target"; fi
     if [[ "$CADDY_MODE" == aio ]]; then
       printf '\ttls {\n\t\tissuer acme {\n\t\t\tdisable_http_challenge\n\t\t}\n\t}\n'
     fi

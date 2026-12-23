@@ -152,7 +152,11 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   Subsonic app on the phone.
 - **Home Assistant** cannot find devices at home from a remote server. Connect your home
   network with WireGuard, or run it on a small box at home.
-- **Spliit** has no login: whoever has a group's link can see and edit it.
+- **Spliit** has no login: whoever has a group's link can see and edit it. Pictures of
+  receipts are stored in its own small S3 storage (`spliit-s3`), which Caddy serves at
+  `https://spliit.DOMAIN/spliit-uploads/`: anyone with a picture's address can open it,
+  nobody can list them. For receipt scanning, put an OpenAI-compatible key and models into
+  `services/spliit/.env` and set `ENABLE_RECEIPT_EXTRACT=true` (see the comments there).
 - **KitchenOwl:** open it right after the start, since the first visitor creates the admin
   account. Then add accounts for the others there. In the phone app, choose your own server
   and enter `https://kitchenowl.DOMAIN`.
@@ -161,6 +165,8 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   `services/mail-digest/.env`, start it with `./setup.sh up mail-digest`, wait for
   "download finished" in `docker compose logs -f digest`, then try it without sending:
   `docker compose exec digest python /digest.py --preview`
+  It can read several mailboxes (`IMAP_USER_2`, `IMAP_PASSWORD_2`, ... in its `.env`) and
+  send to several addresses (`MAIL_TO=a@example.com,b@example.com`).
   For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one
   overview per feed category, so sort your feeds into categories there. Articles stay unread.
 - **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.

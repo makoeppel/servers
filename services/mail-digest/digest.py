@@ -85,12 +85,45 @@ def header(msg, name):
     return re.sub(r"\s+", " ", str(msg.get(name, ""))).strip()
 
 
+def accounts():
+    """Mailboxes to read: IMAP_HOST, IMAP_USER, ... and the same names ending in _2, _3, ..."""
+    found = []
+    for n in range(1, 21):
+        end = "" if n == 1 else f"_{n}"
+        if not E.get("IMAP_USER" + end):
+            continue
+        found.append({
+            "host": E.get("IMAP_HOST" + end) or E.get("IMAP_HOST", ""),
+            "port": int(E.get("IMAP_PORT" + end) or "993"),
+            "user": E["IMAP_USER" + end],
+            "password": E.get("IMAP_PASSWORD" + end, ""),
+            "folders": E.get("IMAP_FOLDERS" + end) or "INBOX",
+        })
+    return found
+
+
+def recipients():
+    return [a.strip() for a in E.get("MAIL_TO", "").split(",") if a.strip()]
+
+
 def fetch(since):
-    prs, letters, seen = {}, [], set()
-    with imaplib.IMAP4_SSL(E["IMAP_HOST"], int(E.get("IMAP_PORT", "993")),
+    """(pull requests, newsletters, problems) from all mailboxes. The same mail in two
+    mailboxes counts once; a mailbox that fails is reported and the others still count."""
+    prs, letters, seen, problems = {}, [], set(), []
+    for account in accounts():
+        try:
+            fetch_account(account, since, prs, letters, seen)
+        except Exception as err:
+            log(f"mailbox {account['user']}:", repr(err))
+            problems.append(f"The mailbox {account['user']} could not be read: {err}.")
+    return list(prs.values()), letters, problems
+
+
+def fetch_account(account, since, prs, letters, seen):
+    with imaplib.IMAP4_SSL(account["host"], account["port"],
                            ssl_context=ssl.create_default_context(), timeout=60) as box:
-        box.login(E["IMAP_USER"], E["IMAP_PASSWORD"])
-        for folder in E.get("IMAP_FOLDERS", "INBOX").split(","):
+        box.login(account["user"], account["password"])
+        for folder in account["folders"].split(","):
             ok, _ = box.select(f'"{folder.strip()}"', readonly=True)
             if ok != "OK":
                 raise RuntimeError(f"mail folder {folder.strip()!r} not found")
@@ -109,7 +142,7 @@ def fetch(since):
                 is_pr = address.lower().endswith("bitbucket.org")
                 if not is_pr and not head.get("List-Unsubscribe"):
                     continue
-                key = header(head, "Message-ID") or f"{folder}/{uid}"
+                key = header(head, "Message-ID") or f"{account['user']}/{folder}/{uid}"
                 if key in seen:
                     continue
                 seen.add(key)
@@ -129,7 +162,6 @@ def fetch(since):
                 prs.setdefault(m.group(0) if m else subject, {
                     "title": subject, "repo": m.group(2) if m else "", "link": item["link"], "mails": [],
                 })["mails"].append(item)
-    return list(prs.values()), letters
 
 
 # --- The local model ---
@@ -353,9 +385,9 @@ def run(preview=False):
     except (OSError, ValueError):
         since = now - timedelta(days=1)
     since = max(since, now - timedelta(days=4))
-    prs, letters = fetch(since)
+    prs, letters, problems = fetch(since)
     log(f"{len(prs)} pull requests, {len(letters)} newsletters since {since.astimezone():%F %H:%M}")
-    news, newest, problem = [], None, None
+    news, newest = [], None
     if RSS_PASSWORD:
         try:
             groups, newest = fetch_news(since)
@@ -363,16 +395,16 @@ def run(preview=False):
             log(f"{sum(n['total'] for n in news)} articles in {len(news)} categories")
         except Exception as err:  # mails are still summarised
             log("news:", repr(err))
-            problem = f"News could not be read: {err}."
-    if prs or letters or news or problem:
+            problems.append(f"News could not be read: {err}.")
+    if prs or letters or news or problems:
         notes = build(prs, letters, news)
-        plain, rich = render(prs, letters, news, ([problem] if problem else []) + notes)
+        plain, rich = render(prs, letters, news, problems + notes)
         if preview:
             print(plain)
             return
         msg = EmailMessage()
         msg["Subject"] = f"Your morning digest, {datetime.now():%d.%m.%Y}"
-        msg["From"], msg["To"] = E["SMTP_USER"], E["MAIL_TO"]
+        msg["From"], msg["To"] = E["SMTP_USER"], ", ".join(recipients())
         msg.set_content(plain)
         msg.add_alternative(rich, subtype="html")
         with smtplib.SMTP(E["SMTP_HOST"], int(E.get("SMTP_PORT", "587")), timeout=60) as s:
@@ -397,8 +429,12 @@ def next_run(now, hour, minute):
 
 
 def main():
-    missing = [k for k in ("IMAP_HOST", "IMAP_USER", "IMAP_PASSWORD", "SMTP_HOST", "SMTP_USER",
-                           "SMTP_PASSWORD", "MAIL_TO") if not E.get(k)]
+    missing = [k for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_TO") if not E.get(k)]
+    if not accounts():
+        missing.insert(0, "IMAP_USER")
+    for a in accounts():
+        if not a["host"] or not a["password"]:
+            missing.append(f"IMAP_HOST/IMAP_PASSWORD for {a['user']}")
     if missing:
         sys.exit("Fill in .env first: " + ", ".join(missing))
     if "--now" in sys.argv or "--preview" in sys.argv:

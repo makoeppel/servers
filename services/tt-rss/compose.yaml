@@ -45,6 +45,29 @@ services:
       - app:/var/www/html:ro
     depends_on: [ttrss-app]
     networks: [default, proxy]
+  # Switches on the API for admin (the mail digest reads and posts through it), once
+  # tt-rss has created its tables, then stops
+  ttrss-api-on:
+    image: postgres:18
+    restart: on-failure
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for i in $$(seq 60); do
+          psql -h ttrss-db -U ttrss -d ttrss -v ON_ERROR_STOP=1 -qc "
+            INSERT INTO ttrss_user_prefs2 (owner_uid, profile, pref_name, value)
+            SELECT id, NULL, 'ENABLE_API_ACCESS', 'true' FROM ttrss_users WHERE login = 'admin'
+            ON CONFLICT (pref_name, owner_uid, COALESCE(profile, -1)) DO UPDATE SET value = 'true'
+            RETURNING owner_uid" 2>/dev/null | grep -q . && { echo "API on for admin"; exit 0; }
+          sleep 5
+        done
+        echo "tt-rss tables not ready"; exit 1
+    depends_on: [ttrss-app]
+    labels:
+      diun.enable: "false"
 volumes:
   db:
   app:

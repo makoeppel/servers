@@ -334,7 +334,7 @@ def fetch_servers(since):
     """Per server: its newest "OS:" report and the new images reported since `since`"""
     servers = []
     if GOTIFY_CLIENT_TOKEN:
-        messages = gotify("/message?limit=300")["messages"]  # newest first
+        messages = gotify("/message?limit=200")["messages"]  # newest first; 200 is the most Gotify gives
         for app in gotify("/application"):
             if "server" not in (app.get("description") or "").lower():
                 continue

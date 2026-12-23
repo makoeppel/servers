@@ -135,6 +135,40 @@ def recipients():
 accounts_read = []  # filled by fetch(), with the UIDs of the summarised mails
 KEEP = set()  # (user, folder, uid) of priority mails: never moved
 FILED = []  # (mail, folder) of the other mails that are filed away, for the digest
+SCREENER = {}  # sender domain -> {"votes", "count", "subject"}: unknown senders, for the digest
+SENDERS_FILE = E.get("SENDERS_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "senders.txt")
+# Subjects that always stay in the inbox and go on the to-do list, whoever sent them
+SAFETY = re.compile(
+    r"sicherheit|security|oauth|passkey|passwor|neue[mns]? gerät|new device|new sign.?in|"
+    r"anmeldung|mahnung|zahlungserinnerung|\bfrist|deadline|overdue|überfällig|kündigung|"
+    r"ds-?gvo|gdpr|inkasso", re.I)
+
+
+def load_senders():
+    """senders.txt: "address or domain = imbox | feed | paper", one per line, # for comments"""
+    rules = {}
+    try:
+        lines = open(SENDERS_FILE, encoding="utf-8").read().splitlines()
+    except OSError:
+        return rules
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        who, _, where = (x.strip().lower() for x in line.partition("="))
+        if who and where in ("imbox", "feed", "paper"):
+            rules[who.lstrip("@")] = where
+    return rules
+
+
+def sender_rule(address, rules):
+    """The rule for an address: the address itself, else its domain or a parent domain"""
+    address = address.lower()
+    if address in rules:
+        return rules[address]
+    parts = address.rpartition("@")[2].split(".")
+    for i in range(len(parts) - 1):
+        if ".".join(parts[i:]) in rules:
+            return rules[".".join(parts[i:])]
+    return None
 
 
 def plan(account, target, folder, uid):
@@ -149,18 +183,20 @@ def fetch(since):
     prs, letters, others, seen, problems = {}, [], [], set(), []
     KEEP.clear()
     FILED.clear()
+    SCREENER.clear()
+    rules = load_senders()
     accounts_read[:] = accounts()
     for account in accounts_read:
         account["moves"] = {}  # target folder -> folder -> UIDs, moved after delivery
         try:
-            fetch_account(account, since, prs, letters, others, seen)
+            fetch_account(account, since, prs, letters, others, seen, rules)
         except Exception as err:
             log(f"mailbox {account['user']}:", repr(err))
             problems.append(f"The mailbox {account['user']} could not be read: {err}.")
     return list(prs.values()), letters, others, problems
 
 
-def fetch_account(account, since, prs, letters, others, seen):
+def fetch_account(account, since, prs, letters, others, seen, rules):
     with imaplib.IMAP4_SSL(account["host"], account["port"],
                            ssl_context=ssl.create_default_context(), timeout=60) as box:
         box.login(account["user"], account["password"])
@@ -199,12 +235,18 @@ def fetch_account(account, since, prs, letters, others, seen):
                         if body and isinstance(body[0], tuple):
                             text = content(email.message_from_bytes(body[0][1], policy=email.policy.default))[0]
                     others.append({"from": name or address, "address": address.lower(), "where": where,
-                                   "subject": header(head, "Subject") or "(no subject)", "text": text})
+                                   "subject": header(head, "Subject") or "(no subject)", "text": text,
+                                   "rule": sender_rule(address, rules)})
                     continue
                 # moved too if it is a copy of a mail already in the digest; newsletters go
                 # to the Feed if there is one
-                target = account["move_to"] if is_pr else (account["feed"] or account["move_to"])
-                plan(account, target, folder.strip(), uid.decode())
+                if is_pr:
+                    plan(account, account["move_to"], folder.strip(), uid.decode())
+                elif not SAFETY.search(header(head, "Subject")):
+                    rule = sender_rule(address, rules)  # "imbox" keeps a newsletter in the inbox
+                    if rule != "imbox":
+                        target = account["paper"] if rule == "paper" else account["feed"] or account["move_to"]
+                        plan(account, target, folder.strip(), uid.decode())
                 key = header(head, "Message-ID") or f"{account['user']}/{folder}/{uid}"
                 if key in seen:
                     continue
@@ -495,14 +537,14 @@ PAPER_KINDS = {"a confirmation or receipt of something done", "information witho
 OTHERS_FORMAT = {
     "type": "object", "required": ["mails"], "properties": {
         "mails": {"type": "array", "items": {
-            "type": "object", "required": ["number", "kind", "todo"],
+            "type": "object", "required": ["number", "kind", "todo", "due"],
             "properties": {"number": {"type": "integer"}, "kind": {"enum": list(KINDS)},
-                           "todo": {"type": "string"}}}}}}
+                           "todo": {"type": "string"}, "due": {"type": "string"}}}}}}
 
 
-def keep(urgent, kind, item, why, link=None, wheres=()):
+def keep(urgent, kind, item, why, link=None, wheres=(), due=""):
     urgent.append({"kind": kind, "from": item["from"], "subject": item.get("subject") or item.get("title"),
-                   "why": why, "link": link})
+                   "why": why, "link": link, "due": due if re.fullmatch(r"\d{4}-\d\d-\d\d", due or "") else ""})
     KEEP.update(wheres)
 
 
@@ -514,21 +556,24 @@ def check_others(batch, urgent):
         "These are unread mails, each with its number. For every mail give its number, the kind "
         "that fits best, and todo: one short sentence on what the reader has to do, if anything. "
         "Automatic messages about something the reader did themselves (a payment sent, a ticket "
-        "bought, a login, a new passkey) are confirmations. Votes, surveys and offers are optional.",
-        text, 900, OTHERS_FORMAT))
+        "bought, a login, a new passkey) are confirmations. Votes, surveys and offers are optional. "
+        f"due: the date by which it must be done as YYYY-MM-DD, if the mail names one, else empty. "
+        f"Today is {datetime.now():%Y-%m-%d}.",
+        text, 1200, OTHERS_FORMAT))
     for u in answer["mails"]:
         if not 1 <= u["number"] <= len(batch) or u["kind"] not in KINDS:
             continue
         m = batch[u["number"] - 1]
-        if KINDS[u["kind"]]:  # Imbox: stays in the inbox
+        if KINDS[u["kind"]]:  # on the to-do list, stays in the inbox
             if all(x["subject"] != m["subject"] or x["from"] != m["from"] for x in urgent):
-                keep(urgent, "Mail", m, tidy(u["todo"]) or u["kind"].capitalize() + ".", wheres=[m["where"]])
-            continue
-        account = next(a for a in accounts_read if a["user"] == m["where"][0])
-        target = account["paper"] if u["kind"] in PAPER_KINDS else account["feed"]
-        if target and m["where"] not in KEEP:
-            plan(account, target, m["where"][1], m["where"][2])
-            FILED.append((m, target))
+                keep(urgent, "Mail", m, tidy(u["todo"]) or u["kind"].capitalize() + ".",
+                     wheres=[m["where"]], due=u.get("due", ""))
+        if m["rule"] is None:  # unknown sender: only a suggestion, nothing is moved
+            domain = m["address"].rpartition("@")[2]
+            entry = SCREENER.setdefault(domain, {"votes": {}, "count": 0, "subject": m["subject"]})
+            vote = "imbox" if KINDS[u["kind"]] else "paper" if u["kind"] in PAPER_KINDS else "feed"
+            entry["votes"][vote] = entry["votes"].get(vote, 0) + 1
+            entry["count"] += 1
 
 
 def summarise_pr(p, urgent):
@@ -556,7 +601,19 @@ def build(prs, letters, news, others=()):
         if any(m["address"] == a or m["address"].endswith("@" + a.lstrip("@")) or m["address"].endswith("." + a)
                for a in PRIORITY_FROM):
             keep(urgent, "Mail", m, "From a sender on your priority list.", wheres=[m["where"]])
-    rest = [m for m in others if m["where"] not in KEEP]
+    for m in others:  # rules before the model: the safety net, then senders.txt
+        if m["where"] in KEEP:
+            continue
+        if SAFETY.search(m["subject"]):
+            keep(urgent, "Mail", m, "Security, deadline or legal notice: check it.", wheres=[m["where"]])
+        elif m["rule"] in ("feed", "paper"):
+            account = next(a for a in accounts_read if a["user"] == m["where"][0])
+            target = account[m["rule"]]
+            if target:
+                plan(account, target, m["where"][1], m["where"][2])
+                FILED.append((m, target))
+    # The model looks at what stays in the inbox: to-dos, and suggestions for new senders
+    rest = [m for m in others if m["where"] not in KEEP and m["rule"] not in ("feed", "paper")]
 
     def short(item, task, text):
         item["summary"] = tidy(ask(task, text)) if text.strip() else ""
@@ -612,8 +669,30 @@ def render(prs, letters, news, notes, urgent=(), servers=()):
     for n in notes:
         plain.append("Note: " + n)
         rich.append(f"<p><i>{esc(n)}</i></p>")
-    if urgent:  # stay in the inbox
-        section("Handle first", [(u["subject"], f"{u['kind']} · {u['from']}", u["link"], u["why"]) for u in urgent])
+    if urgent:  # a checklist, the ones with a date first; the mails stay in the inbox
+        plain.append("\nTO-DO TODAY\n")
+        rich.append('<h2 style="font-size:18px;margin:24px 0 8px">To-do today</h2>')
+        for u in sorted(urgent, key=lambda u: u["due"] or "9999"):
+            due = f" · by {datetime.strptime(u['due'], '%Y-%m-%d'):%d.%m.}" if u["due"] else ""
+            plain.append(f"[ ] {u['why']}\n    {u['subject']} ({u['kind']} · {u['from']}){due}"
+                         + (f"\n    {u['link']}" if u["link"] else ""))
+            shown = f'<a href="{esc(u["link"])}">{esc(u["subject"])}</a>' if u["link"] else esc(u["subject"])
+            rich.append(f'<p style="margin:0 0 10px">☐ <b>{esc(u["why"])}</b><br>'
+                        f'<span style="color:#666;font-size:13px">{shown} · {esc(u["kind"])} · '
+                        f'{esc(u["from"])}{esc(due)}</span></p>')
+    if SCREENER:  # HEY's Screener: you decide once per sender
+        plain.append("\nNEW SENDERS\nThey stay in the inbox. To sort them from now on, add a line to "
+                     "senders.txt, e.g. \"example.com = paper\" (imbox, feed or paper).\n")
+        rich.append('<h2 style="font-size:18px;margin:24px 0 8px">New senders</h2><p style="color:#666;'
+                    'font-size:13px">They stay in the inbox. To sort them from now on, add a line to '
+                    'senders.txt, e.g. <code>example.com = paper</code> (imbox, feed or paper).</p><ul>')
+        for domain, x in sorted(SCREENER.items()):
+            guess = max(x["votes"], key=x["votes"].get)
+            plain.append(f"  * {domain} = {guess}   ({x['count']} mail{'s' * (x['count'] > 1)}, "
+                         f"e.g. {x['subject'][:60]})")
+            rich.append(f"<li><code>{esc(domain)} = {esc(guess)}</code> <span style=\"color:#666;font-size:13px\">"
+                        f"{x['count']} mail{'s' * (x['count'] > 1)}, e.g. {esc(x['subject'][:60])}</span></li>")
+        rich.append("</ul>")
     if FILED:  # one line each: they were not summarised
         plain.append("\nFILED\n")
         rich.append('<h2 style="font-size:18px;margin:24px 0 8px">Filed</h2><ul>')

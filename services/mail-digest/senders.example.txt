@@ -1,0 +1,18 @@
+# Where the mails of a sender go, like HEY's Screener: you decide once per sender.
+# Copy to senders.txt (not in git) and edit. Changes count from the next run.
+#
+#   address or domain = imbox | feed | paper
+#
+# imbox  stays in the inbox (and the model checks it for to-dos)
+# feed   newsletters, ads, optional things       -> FEED_FOLDER
+# paper  receipts, invoices, confirmations, info -> PAPER_TRAIL_FOLDER
+#
+# A domain also covers its subdomains; a full address beats its domain. Senders that
+# are not listed stay in the inbox and show up under "New senders" in the digest.
+# Subjects about security, deadlines, reminders to pay or data protection always stay
+# in the inbox, whatever is written here.
+
+example-bank.com = paper
+noreply@example-shop.com = paper
+newsletter.example.org = feed
+github.com = imbox

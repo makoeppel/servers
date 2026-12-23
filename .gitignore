@@ -8,3 +8,4 @@ services/homer/config.yml
 services/home-assistant/config/
 __pycache__/
 caddy/.home-hash
+services/mail-digest/senders.txt

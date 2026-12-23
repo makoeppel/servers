@@ -6,3 +6,4 @@ caddy/new-services.caddy
 services/homer/config.yml
 .import/
 services/home-assistant/config/
+__pycache__/

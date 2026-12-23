@@ -25,7 +25,7 @@ POST_TO_RSS = E.get("POST_TO_RSS", "").lower() in ("1", "true", "yes")
 # Public address of Tiny Tiny RSS; each digest's link is made from it (one article per day)
 RSS_PUBLIC_URL = (E.get("RSS_PUBLIC_URL") or E.get("URL") or RSS_URL).rstrip("/")
 PER_CATEGORY = 40   # articles the model reads per category
-MODEL = E.get("MODEL", "gemma4:e4b-it-qat")
+MODEL = E.get("MODEL", "gemma4:e2b-it-qat")
 LANGUAGE = E.get("LANGUAGE", "English")
 OLLAMA = E.get("OLLAMA_URL", "http://digest-model:11434")
 MAX_MINUTES = int(E.get("MAX_MINUTES", "90"))
@@ -196,7 +196,8 @@ def prepare_model():
 def ask(task, text, predict=300, schema=None):
     body = {
         "model": MODEL, "stream": False, "think": False, "keep_alive": "10m",
-        "options": {"temperature": 0.2, "num_ctx": 8192, "num_predict": predict},
+        "options": {"temperature": 0.2, "num_ctx": 8192, "num_predict": predict,
+                    "num_thread": int(E.get("MODEL_CPUS", "3"))},
         "messages": [
             {"role": "system", "content":
                 f"You summarise mails and news for a busy reader. Answer in {LANGUAGE}, in plain text "

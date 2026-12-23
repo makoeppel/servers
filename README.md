@@ -144,8 +144,8 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
 - **Homer** shows a green or red dot on each card: whether the app answers, checked by the
   browser every minute. It asks `https://home.DOMAIN/status/NAME`, which Caddy passes to one
   fixed health address of that app (GET and HEAD only), so the browser stays on one site.
-  Nextcloud, Paperless, Vaultwarden and an external PhotoPrism (`URL_PHOTOS`) are checked
-  through their public addresses.
+  Nextcloud, Paperless, Vaultwarden, Element, Jitsi and an external PhotoPrism (`URL_PHOTOS`)
+  are checked through their public addresses.
 - **Actual Budget** gets transactions from European banks through Enable Banking, which
   is free for your own accounts. Redirect address:
   `https://budget.DOMAIN/enablebanking/auth_callback`. You start a sync with a click, and

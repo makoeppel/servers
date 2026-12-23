@@ -157,6 +157,8 @@ mkdir -p caddy
       [[ -n "${URL_PAPERLESS:-}" ]] && status_route paperless /accounts/login/ "$(origin "$URL_PAPERLESS")" public
       [[ -n "${URL_PHOTOS:-}" ]] && status_route photos-ext /api/v1/status "$(origin "$URL_PHOTOS")" public
       [[ -n "${URL_VAULTWARDEN:-}" ]] && status_route vaultwarden /alive "$(origin "$URL_VAULTWARDEN")" public
+      [[ -n "${URL_MATRIX:-}" ]] && status_route matrix /version "$(origin "$URL_MATRIX")" public
+      [[ -n "${URL_JITSI:-}" ]] && status_route jitsi /config.js "$(origin "$URL_JITSI")" public
       extra=1
     fi
     if (( extra )); then printf '\thandle {\n\t\treverse_proxy %s\n\t}\n' "$target"
@@ -206,8 +208,10 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   app "Budget" "fas fa-chart-pie" budget
   app "Spliit" "fas fa-people-arrows" spliit
   group "Communication" "fas fa-comments"
-  card "Matrix" "fas fa-comment-dots" "${URL_MATRIX:-}"
+  card "Element" "fas fa-comment-dots" "${URL_MATRIX:-}"
+  [[ -n "${URL_MATRIX:-}" ]] && status matrix
   card "Jitsi" "fas fa-video" "${URL_JITSI:-}"
+  [[ -n "${URL_JITSI:-}" ]] && status jitsi
   card "Mail" "fas fa-envelope" "${URL_MAILCOW:-}"
   app "Notifications" "fas fa-bell" gotify
   group "System" "fas fa-server"

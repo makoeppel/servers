@@ -155,6 +155,8 @@ mkdir -p caddy
       done
       [[ -n "${URL_NEXTCLOUD:-}" ]] && status_route nextcloud /status.php "$(origin "$URL_NEXTCLOUD")" public
       [[ -n "${URL_PAPERLESS:-}" ]] && status_route paperless /accounts/login/ "$(origin "$URL_PAPERLESS")" public
+      [[ -n "${URL_PHOTOS:-}" ]] && status_route photos-ext /api/v1/status "$(origin "$URL_PHOTOS")" public
+      [[ -n "${URL_VAULTWARDEN:-}" ]] && status_route vaultwarden /alive "$(origin "$URL_VAULTWARDEN")" public
       extra=1
     fi
     if (( extra )); then printf '\thandle {\n\t\treverse_proxy %s\n\t}\n' "$target"
@@ -192,7 +194,9 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Notes" "fas fa-note-sticky" "${URL_NEXTCLOUD%/}/index.php/apps/notes/"
   card "Paperless" "fas fa-file-lines" "${URL_PAPERLESS:-}"
   [[ -n "${URL_PAPERLESS:-}" ]] && status paperless
-  app "Photos" "fas fa-image" photos
+  # PhotoPrism on another server (URL_PHOTOS), or the one from this repo
+  if [[ -n "${URL_PHOTOS:-}" ]]; then card "Photos" "fas fa-image" "$URL_PHOTOS"; status photos-ext
+  else app "Photos" "fas fa-image" photos; fi
   app "Music" "fas fa-music" music
   app "News" "fas fa-rss" rss
   app "Shopping list" "fas fa-cart-shopping" kitchenowl
@@ -208,6 +212,7 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   app "Notifications" "fas fa-bell" gotify
   group "System" "fas fa-server"
   card "Vaultwarden" "fas fa-key" "${URL_VAULTWARDEN:-}"
+  [[ -n "${URL_VAULTWARDEN:-}" ]] && status vaultwarden
   app "Workflows" "fas fa-diagram-project" n8n
   card "WireGuard" "fas fa-shield-halved" "${URL_WIREGUARD:-}"
   card "Android" "fas fa-mobile-screen" "${URL_ANDROID:-}"

@@ -181,6 +181,9 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   Unread mails that need you (someone waiting for an answer, deadlines, payments, security
   warnings, review requests) are listed first under "Handle first" and never moved. Senders
   in `PRIORITY_FROM` always count.
+  With `FEED_FOLDER=Feed` and `PAPER_TRAIL_FOLDER="Paper Trail"` it sorts like HEY: INBOX
+  keeps only what needs you; newsletters, ads and optional reminders go to the Feed, receipts,
+  confirmations and information to the Paper Trail. The digest lists what was filed where.
   To catch up once on all unread mails of any age (no news):
   `docker compose exec digest python /app/digest.py --unread`
   For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one

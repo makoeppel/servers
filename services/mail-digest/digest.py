@@ -121,6 +121,9 @@ def accounts():
             "password": E.get("IMAP_PASSWORD" + end, ""),
             "folders": E.get("IMAP_FOLDERS" + end) or "INBOX",
             "move_to": (E.get("MOVE_TO" + end) or E.get("MOVE_TO") or "").strip(),
+            # Folders in the style of HEY: newsletters and ads, receipts and confirmations
+            "feed": (E.get("FEED_FOLDER" + end) or E.get("FEED_FOLDER") or "").strip(),
+            "paper": (E.get("PAPER_TRAIL_FOLDER" + end) or E.get("PAPER_TRAIL_FOLDER") or "").strip(),
         })
     return found
 
@@ -131,6 +134,13 @@ def recipients():
 
 accounts_read = []  # filled by fetch(), with the UIDs of the summarised mails
 KEEP = set()  # (user, folder, uid) of priority mails: never moved
+FILED = []  # (mail, folder) of the other mails that are filed away, for the digest
+
+
+def plan(account, target, folder, uid):
+    """Remember to move a mail once the digest is delivered"""
+    if target and target != folder:
+        account["moves"].setdefault(target, {}).setdefault(folder, []).append(uid)
 
 
 def fetch(since):
@@ -138,9 +148,10 @@ def fetch(since):
     mail in two mailboxes counts once; a mailbox that fails is reported, the others still count."""
     prs, letters, others, seen, problems = {}, [], [], set(), []
     KEEP.clear()
+    FILED.clear()
     accounts_read[:] = accounts()
     for account in accounts_read:
-        account["done"] = {}  # folder -> UIDs of the summarised mails, moved after delivery
+        account["moves"] = {}  # target folder -> folder -> UIDs, moved after delivery
         try:
             fetch_account(account, since, prs, letters, others, seen)
         except Exception as err:
@@ -190,8 +201,10 @@ def fetch_account(account, since, prs, letters, others, seen):
                     others.append({"from": name or address, "address": address.lower(), "where": where,
                                    "subject": header(head, "Subject") or "(no subject)", "text": text})
                     continue
-                # moved too if it is a copy of a mail already in the digest
-                account["done"].setdefault(folder.strip(), []).append(uid.decode())
+                # moved too if it is a copy of a mail already in the digest; newsletters go
+                # to the Feed if there is one
+                target = account["move_to"] if is_pr else (account["feed"] or account["move_to"])
+                plan(account, target, folder.strip(), uid.decode())
                 key = header(head, "Message-ID") or f"{account['user']}/{folder}/{uid}"
                 if key in seen:
                     continue
@@ -228,39 +241,46 @@ def quote(folder):
 
 
 def move_done(problems):
-    """After delivery: move the summarised mails of each mailbox to its MOVE_TO folder"""
+    """After delivery: move the mails of each mailbox to the folders planned for them"""
     for account in accounts_read:
-        target, done = account["move_to"], account.get("done")
-        if not target or not done:
+        if not account.get("moves"):
             continue
         try:
             with imaplib.IMAP4_SSL(account["host"], account["port"],
                                    ssl_context=ssl.create_default_context(), timeout=60) as box:
                 box.login(account["user"], account["password"])
-                box.create(quote(target))  # fails harmlessly if it already exists
                 can_move = "MOVE" in box.capabilities
-                count = 0
-                for folder, uids in done.items():
-                    uids = [u for u in uids if (account["user"], folder, u) not in KEEP]
-                    if folder == target or not uids:
-                        continue
-                    ok, _ = box.select(quote(folder))
-                    if ok != "OK":
-                        raise RuntimeError(f"mail folder {folder!r} not found")
-                    uidset = ",".join(uids)
-                    if can_move:
-                        ok, answer = box.uid("MOVE", uidset, quote(target))
-                    else:  # older servers: copy, then mark as deleted (not expunged)
-                        ok, answer = box.uid("COPY", uidset, quote(target))
-                        if ok == "OK":
-                            box.uid("STORE", uidset, "+FLAGS", "(\\Deleted)")
-                    if ok != "OK":
-                        raise RuntimeError(f"could not move to {target!r}: {answer}")
-                    count += len(uids)
-                log(f"moved {count} mails of {account['user']} to {target}")
+                for target, by_folder in account["moves"].items():
+                    box.create(quote(target))  # fails harmlessly if it already exists
+                    count = move_to(box, account, target, by_folder, can_move)
+                    if count:
+                        log(f"moved {count} mails of {account['user']} to {target}")
         except Exception as err:
             log(f"moving mails of {account['user']}:", repr(err))
             problems.append(f"Mails of {account['user']} could not be moved: {err}")
+
+
+def move_to(box, account, target, by_folder, can_move):
+    """Moves the planned mails of one mailbox into one folder. Returns how many."""
+    count = 0
+    for folder, uids in by_folder.items():
+        uids = [u for u in dict.fromkeys(uids) if (account["user"], folder, u) not in KEEP]
+        if folder == target or not uids:
+            continue
+        ok, _ = box.select(quote(folder))
+        if ok != "OK":
+            raise RuntimeError(f"mail folder {folder!r} not found")
+        uidset = ",".join(uids)
+        if can_move:
+            ok, answer = box.uid("MOVE", uidset, quote(target))
+        else:  # older servers: copy, then mark as deleted (not expunged)
+            ok, answer = box.uid("COPY", uidset, quote(target))
+            if ok == "OK":
+                box.uid("STORE", uidset, "+FLAGS", "(\\Deleted)")
+        if ok != "OK":
+            raise RuntimeError(f"could not move to {target!r}: {answer}")
+        count += len(uids)
+    return count
 
 
 # --- The local model ---
@@ -470,6 +490,8 @@ KINDS = {
     "information without anything to do": False,
     "advertising or newsletter": False,
 }
+# The kinds that go to the Paper Trail; the other not urgent ones go to the Feed
+PAPER_KINDS = {"a confirmation or receipt of something done", "information without anything to do"}
 OTHERS_FORMAT = {
     "type": "object", "required": ["mails"], "properties": {
         "mails": {"type": "array", "items": {
@@ -495,10 +517,18 @@ def check_others(batch, urgent):
         "bought, a login, a new passkey) are confirmations. Votes, surveys and offers are optional.",
         text, 900, OTHERS_FORMAT))
     for u in answer["mails"]:
-        if 1 <= u["number"] <= len(batch) and KINDS.get(u["kind"]):
-            m = batch[u["number"] - 1]
+        if not 1 <= u["number"] <= len(batch) or u["kind"] not in KINDS:
+            continue
+        m = batch[u["number"] - 1]
+        if KINDS[u["kind"]]:  # Imbox: stays in the inbox
             if all(x["subject"] != m["subject"] or x["from"] != m["from"] for x in urgent):
                 keep(urgent, "Mail", m, tidy(u["todo"]) or u["kind"].capitalize() + ".", wheres=[m["where"]])
+            continue
+        account = next(a for a in accounts_read if a["user"] == m["where"][0])
+        target = account["paper"] if u["kind"] in PAPER_KINDS else account["feed"]
+        if target and m["where"] not in KEEP:
+            plan(account, target, m["where"][1], m["where"][2])
+            FILED.append((m, target))
 
 
 def summarise_pr(p, urgent):
@@ -584,6 +614,14 @@ def render(prs, letters, news, notes, urgent=(), servers=()):
         rich.append(f"<p><i>{esc(n)}</i></p>")
     if urgent:  # stay in the inbox
         section("Handle first", [(u["subject"], f"{u['kind']} · {u['from']}", u["link"], u["why"]) for u in urgent])
+    if FILED:  # one line each: they were not summarised
+        plain.append("\nFILED\n")
+        rich.append('<h2 style="font-size:18px;margin:24px 0 8px">Filed</h2><ul>')
+        for m, target in FILED:
+            plain.append(f"  * {m['subject']} ({m['from']}) -> {target}")
+            rich.append(f'<li>{esc(m["subject"])} <span style="color:#666;font-size:13px">{esc(m["from"])}'
+                        f" → {esc(target)}</span></li>")
+        rich.append("</ul>")
     if servers:
         section("Servers", [(
             ("⚠ " if s["bad"] else "") + s["name"], s["status"], None,

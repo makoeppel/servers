@@ -48,18 +48,18 @@ fi
 
 umask 077
 
-# name:folder:container:container port:local port
+# name:folder:container:container port:local port:path that answers 200 when the app is up
 APPS="
-home:homer:homer:8080:8301
-gotify:gotify:gotify:80:8302
-rss:tt-rss:ttrss-web:80:8303
-budget:actual:actual:5006:8304
-n8n:n8n:n8n:5678:8305
-spliit:spliit:spliit:3000:8306
-photos:photoprism:photoprism:2342:8307
-music:navidrome:navidrome:4533:8308
-hass:home-assistant:home-assistant:8123:8309
-kitchenowl:kitchenowl:kitchenowl:8080:8310
+home:homer:homer:8080:8301:/
+gotify:gotify:gotify:80:8302:/health
+rss:tt-rss:ttrss-web:80:8303:/
+budget:actual:actual:5006:8304:/health
+n8n:n8n:n8n:5678:8305:/healthz
+spliit:spliit:spliit:3000:8306:/api/health
+photos:photoprism:photoprism:2342:8307:/api/v1/status
+music:navidrome:navidrome:4533:8308:/ping
+hass:home-assistant:home-assistant:8123:8309:/manifest.json
+kitchenowl:kitchenowl:kitchenowl:8080:8310:/
 "
 # Extra paths of an app that go to another container. name:path:container:port:local port
 ROUTES="
@@ -107,6 +107,17 @@ if [[ ! -d services/home-assistant/config ]]; then
 fi
 
 # --- Caddy ---
+origin() { local rest="${1#*://}"; echo "${1%%://*}://${rest%%/*}"; } # https://host/x -> https://host
+status_route() { # name, health path, target, "public" if the target is a public https address
+  printf '\t@status_%s {\n\t\tpath /status/%s\n\t\tmethod GET HEAD\n\t}\n' "$1" "$1"
+  printf '\thandle @status_%s {\n\t\trewrite * %s\n' "$1" "$2"
+  if [[ "${4:-}" == public ]]; then
+    printf '\t\treverse_proxy %s {\n\t\t\theader_up Host {upstream_hostport}\n\t\t}\n' "$3"
+  else
+    printf '\t\treverse_proxy %s\n' "$3"
+  fi
+  printf '\t}\n'
+}
 mkdir -p caddy
 {
   echo "# Made by setup.sh. Change .env and run it again instead of editing here."
@@ -118,7 +129,7 @@ mkdir -p caddy
     echo "}"
   fi
   for app in $APPS; do
-    IFS=: read -r name _ container port local_port <<< "$app"
+    IFS=: read -r name _ container port local_port _ <<< "$app"
     on "$name" || continue
     echo
     # Nextcloud AIO's Caddy only gets port 443, so certificates come through TLS-ALPN
@@ -133,6 +144,19 @@ mkdir -p caddy
       printf '\thandle %s {\n\t\treverse_proxy %s\n\t}\n' "$path" "$rtarget"
       extra=1
     done <<< "$ROUTES"
+    # The front page checks the apps at home.DOMAIN/status/NAME: same site, so the
+    # browser needs no CORS headers. Each address reaches one fixed health path only.
+    if [[ "$name" == home ]]; then
+      for other in $APPS; do
+        IFS=: read -r oname _ ocontainer oport olocal ohealth <<< "$other"
+        [[ "$oname" != home ]] && on "$oname" || continue
+        otarget="$ocontainer:$oport"; [[ "$CADDY_MODE" == host ]] && otarget="127.0.0.1:$olocal"
+        status_route "$oname" "$ohealth" "$otarget"
+      done
+      [[ -n "${URL_NEXTCLOUD:-}" ]] && status_route nextcloud /status.php "$(origin "$URL_NEXTCLOUD")" public
+      [[ -n "${URL_PAPERLESS:-}" ]] && status_route paperless /accounts/login/ "$(origin "$URL_PAPERLESS")" public
+      extra=1
+    fi
     if (( extra )); then printf '\thandle {\n\t\treverse_proxy %s\n\t}\n' "$target"
     else echo "	reverse_proxy $target"; fi
     if [[ "$CADDY_MODE" == aio ]]; then
@@ -148,19 +172,26 @@ card() { # name, icon, url
   [[ -n "$3" ]] || return 0
   printf '      - name: "%s"\n        icon: "%s"\n        url: "%s"\n        target: "_blank"\n' "$1" "$2" "$3"
 }
+status() { # status name: makes the card above show whether the app answers
+  on home || return 0
+  printf '        type: "Ping"\n        endpoint: "/status/%s"\n        method: "get"\n        timeout: 5000\n        updateIntervalMs: 60000\n' "$1"
+}
 app() { # name, icon, address name: only shown if that app is enabled
-  on "$3" && card "$1" "$2" "https://$3.$DOMAIN"
-  return 0
+  on "$3" || return 0
+  card "$1" "$2" "https://$3.$DOMAIN"
+  status "$3"
 }
 group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
 {
   printf -- '---\ntitle: "Home"\nsubtitle: "%s"\nheader: true\nfooter: false\ntheme: default\ncolumns: "auto"\nservices:\n' "$DOMAIN"
   group "Everyday" "fas fa-star"
   card "Nextcloud" "fas fa-cloud" "${URL_NEXTCLOUD:-}"
+  [[ -n "${URL_NEXTCLOUD:-}" ]] && status nextcloud
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "To-do board" "fas fa-table-columns" "${URL_NEXTCLOUD%/}/index.php/apps/deck/"
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Calendar" "fas fa-calendar-days" "${URL_NEXTCLOUD%/}/index.php/apps/calendar/"
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Notes" "fas fa-note-sticky" "${URL_NEXTCLOUD%/}/index.php/apps/notes/"
   card "Paperless" "fas fa-file-lines" "${URL_PAPERLESS:-}"
+  [[ -n "${URL_PAPERLESS:-}" ]] && status paperless
   app "Photos" "fas fa-image" photos
   app "Music" "fas fa-music" music
   app "News" "fas fa-rss" rss

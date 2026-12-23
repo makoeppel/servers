@@ -1,8 +1,11 @@
 """Daily digest of mails and RSS feeds with a local model. Standard library only.
 
   python digest.py            wait for RUN_AT every day
-  python digest.py --now      run once now and send the mail
-  python digest.py --preview  run once now, print the result, send nothing
+  python digest.py --now      run once now and deliver it
+  python digest.py --preview  run once now, print the result, deliver nothing
+
+It is delivered by mail (SMTP_* and MAIL_TO set) and/or as an article in the
+"Published articles" feed of Tiny Tiny RSS (POST_TO_RSS=true).
 """
 import email, email.policy, html, imaplib, json, os, re, smtplib, ssl, sys, time
 import urllib.error, urllib.request
@@ -18,6 +21,9 @@ RSS_URL = E.get("RSS_URL", "http://ttrss-web").rstrip("/")
 RSS_USER = E.get("RSS_USER") or "admin"
 # ADMIN_PASSWORD comes from the settings of the tt-rss app, if it runs on this server
 RSS_PASSWORD = E.get("RSS_PASSWORD") or E.get("ADMIN_PASSWORD")
+POST_TO_RSS = E.get("POST_TO_RSS", "").lower() in ("1", "true", "yes")
+# Public address of Tiny Tiny RSS; each digest's link is made from it (one article per day)
+RSS_PUBLIC_URL = (E.get("RSS_PUBLIC_URL") or E.get("URL") or RSS_URL).rstrip("/")
 PER_CATEGORY = 40   # articles the model reads per category
 MODEL = E.get("MODEL", "gemma4:e4b-it-qat")
 LANGUAGE = E.get("LANGUAGE", "English")
@@ -248,6 +254,21 @@ def fetch_news(since):
     return groups, newest
 
 
+def post_to_rss(title, rich):
+    """The digest as an article in the "Published articles" feed. A second run on the
+    same day replaces that day's article."""
+    sid = rss("login", user=RSS_USER, password=RSS_PASSWORD)["session_id"]
+    try:
+        link = f"{RSS_PUBLIC_URL}/#digest-{datetime.now():%Y-%m-%d}"
+        rss("shareToPublished", sid, title=title, url=link, content=rich, sanitize=False)
+    finally:
+        rss("logout", sid)
+
+
+def mail_on():
+    return all(E.get(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD")) and bool(recipients())
+
+
 def pick(articles):
     """Up to PER_CATEGORY articles, taken in turn from each feed so that none crowds out the rest"""
     feeds = {}
@@ -402,16 +423,21 @@ def run(preview=False):
         if preview:
             print(plain)
             return
-        msg = EmailMessage()
-        msg["Subject"] = f"Your morning digest, {datetime.now():%d.%m.%Y}"
-        msg["From"], msg["To"] = E["SMTP_USER"], ", ".join(recipients())
-        msg.set_content(plain)
-        msg.add_alternative(rich, subtype="html")
-        with smtplib.SMTP(E["SMTP_HOST"], int(E.get("SMTP_PORT", "587")), timeout=60) as s:
-            s.starttls(context=ssl.create_default_context())
-            s.login(E["SMTP_USER"], E["SMTP_PASSWORD"])
-            s.send_message(msg)
-        log("digest sent")
+        title = f"Your morning digest, {datetime.now():%d.%m.%Y}"
+        if POST_TO_RSS:
+            post_to_rss(title, rich)
+            log("digest posted to Tiny Tiny RSS")
+        if mail_on():
+            msg = EmailMessage()
+            msg["Subject"] = title
+            msg["From"], msg["To"] = E["SMTP_USER"], ", ".join(recipients())
+            msg.set_content(plain)
+            msg.add_alternative(rich, subtype="html")
+            with smtplib.SMTP(E["SMTP_HOST"], int(E.get("SMTP_PORT", "587")), timeout=60) as s:
+                s.starttls(context=ssl.create_default_context())
+                s.login(E["SMTP_USER"], E["SMTP_PASSWORD"])
+                s.send_message(msg)
+            log("digest sent")
     if not preview:
         with open(STATE, "w") as f:
             f.write(str(now.timestamp()))
@@ -429,7 +455,11 @@ def next_run(now, hour, minute):
 
 
 def main():
-    missing = [k for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_TO") if not E.get(k)]
+    missing = []
+    if POST_TO_RSS and not RSS_PASSWORD:
+        missing.append("RSS_PASSWORD (for POST_TO_RSS)")
+    if not POST_TO_RSS and not mail_on():
+        missing.append("SMTP_HOST, SMTP_USER, SMTP_PASSWORD and MAIL_TO, or POST_TO_RSS=true")
     if not accounts():
         missing.insert(0, "IMAP_USER")
     for a in accounts():

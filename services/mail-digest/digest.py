@@ -24,6 +24,7 @@ RSS_PASSWORD = E.get("RSS_PASSWORD") or E.get("ADMIN_PASSWORD")
 POST_TO_RSS = E.get("POST_TO_RSS", "").lower() in ("1", "true", "yes")
 # Public address of Tiny Tiny RSS; each digest's link is made from it (one article per day)
 RSS_PUBLIC_URL = (E.get("RSS_PUBLIC_URL") or E.get("URL") or RSS_URL).rstrip("/")
+DIGEST_LINK = RSS_PUBLIC_URL + "/#digest-"
 PER_CATEGORY = 40   # articles the model reads per category
 MODEL = E.get("MODEL", "gemma4:e2b-it-qat")
 LANGUAGE = E.get("LANGUAGE", "English")
@@ -228,6 +229,21 @@ def rss(op, sid=None, **args):
     return answer["content"]
 
 
+def rss_login():
+    """tt-rss refuses logins that follow another one too quickly, so wait and retry"""
+    for attempt in range(4):
+        try:
+            return rss("login", user=RSS_USER, password=RSS_PASSWORD)["session_id"]
+        except RuntimeError as err:
+            if attempt == 3 or "refused the login" not in str(err):
+                raise
+            time.sleep(30)
+
+
+def is_digest(article):
+    return (article.get("link") or "").startswith(DIGEST_LINK)
+
+
 def fetch_news(since):
     """New articles by category, and the highest article number"""
     try:
@@ -235,7 +251,7 @@ def fetch_news(since):
             last = int(f.read())
     except (OSError, ValueError):
         last = 0
-    sid = rss("login", user=RSS_USER, password=RSS_PASSWORD)["session_id"]
+    sid = rss_login()
     names = {c["id"]: c["title"] for c in rss("getCategories", sid)}
     category = {f["id"]: names.get(f["cat_id"], "Other") for f in rss("getFeeds", sid, cat_id=-3)}
     articles = []
@@ -249,6 +265,8 @@ def fetch_news(since):
     newest = max([last] + [a["id"] for a in articles])
     groups = {}
     for a in {a["id"]: a for a in articles}.values():
+        if is_digest(a):  # our own earlier digests
+            continue
         # The very first run would otherwise bring up every stored article
         if last or a["updated"] >= since.timestamp():
             groups.setdefault(category.get(int(a["feed_id"]), "Other"), []).append(a)
@@ -258,9 +276,9 @@ def fetch_news(since):
 def post_to_rss(title, rich):
     """The digest as an article in the "Published articles" feed. A second run on the
     same day replaces that day's article."""
-    sid = rss("login", user=RSS_USER, password=RSS_PASSWORD)["session_id"]
+    sid = rss_login()
     try:
-        link = f"{RSS_PUBLIC_URL}/#digest-{datetime.now():%Y-%m-%d}"
+        link = f"{DIGEST_LINK}{datetime.now():%Y-%m-%d}"
         rss("shareToPublished", sid, title=title, url=link, content=rich, sanitize=False)
     finally:
         rss("logout", sid)

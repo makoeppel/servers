@@ -3,6 +3,8 @@
   python digest.py            wait for RUN_AT every day
   python digest.py --now      run once now and deliver it
   python digest.py --preview  run once now, print the result, deliver nothing
+  python digest.py --unread   once: all unread mails in the folders, of any age, no news
+                              (add --preview to only print it)
 
 Mailboxes are only read, unless MOVE_TO is set: then the summarised mails are moved
 there after the digest has been delivered.
@@ -143,14 +145,17 @@ def fetch_account(account, since, prs, letters, seen):
             if ok != "OK":
                 raise RuntimeError(f"mail folder {folder.strip()!r} not found")
             # The server searches by whole days, so the exact time is checked below
-            day = (since - timedelta(days=1)).strftime("%d-%b-%Y")
-            _, found = box.uid("search", None, "SINCE", day)
+            if since is None:  # --unread
+                _, found = box.uid("search", None, "UNSEEN")
+            else:
+                day = (since - timedelta(days=1)).strftime("%d-%b-%Y")
+                _, found = box.uid("search", None, "SINCE", day)
             for uid in found[0].split():
                 _, data = box.uid("fetch", uid, "(INTERNALDATE BODY.PEEK[HEADER])")
                 if not data or not isinstance(data[0], tuple):
                     continue
                 stamp = imaplib.Internaldate2tuple(data[0][0]) or imaplib.Internaldate2tuple(data[-1])
-                if stamp and datetime.fromtimestamp(time.mktime(stamp), timezone.utc) < since:
+                if since and stamp and datetime.fromtimestamp(time.mktime(stamp), timezone.utc) < since:
                     continue
                 head = email.message_from_bytes(data[0][1], policy=email.policy.default)
                 name, address = parseaddr(header(head, "From"))
@@ -322,12 +327,12 @@ def fetch_news(since):
     return groups, newest
 
 
-def post_to_rss(title, rich):
+def post_to_rss(title, rich, kind=""):
     """The digest as an article in the "Published articles" feed. A second run on the
     same day replaces that day's article."""
     sid = rss_login()
     try:
-        link = f"{DIGEST_LINK}{datetime.now():%Y-%m-%d}"
+        link = f"{DIGEST_LINK}{kind}{datetime.now():%Y-%m-%d}"
         rss("shareToPublished", sid, title=title, url=link, content=rich, sanitize=False)
     finally:
         rss("logout", sid)
@@ -467,17 +472,18 @@ def render(prs, letters, news, notes):
     return "\n".join(plain).strip() + "\n", "".join(rich) + "</div>"
 
 
-def run(preview=False):
+def run(preview=False, unread=False):
     now = datetime.now(timezone.utc)
     try:
         since = datetime.fromtimestamp(float(open(STATE).read()), timezone.utc)
     except (OSError, ValueError):
         since = now - timedelta(days=1)
     since = max(since, now - timedelta(days=4))
-    prs, letters, problems = fetch(since)
-    log(f"{len(prs)} pull requests, {len(letters)} newsletters since {since.astimezone():%F %H:%M}")
+    prs, letters, problems = fetch(None if unread else since)
+    log(f"{len(prs)} pull requests, {len(letters)} newsletters "
+        + ("unread" if unread else f"since {since.astimezone():%F %H:%M}"))
     news, newest = [], None
-    if RSS_PASSWORD:
+    if RSS_PASSWORD and not unread:
         try:
             groups, newest = fetch_news(since)
             news = [{"name": name, "chosen": pick(a), "total": len(a)} for name, a in sorted(groups.items())]
@@ -491,9 +497,10 @@ def run(preview=False):
         if preview:
             print(plain)
             return
-        title = f"Your morning digest, {datetime.now():%d.%m.%Y}"
+        title = (f"Unread mails, {datetime.now():%d.%m.%Y}" if unread
+                 else f"Your morning digest, {datetime.now():%d.%m.%Y}")
         if POST_TO_RSS:
-            post_to_rss(title, rich)
+            post_to_rss(title, rich, "unread-" if unread else "")
             log("digest posted to Tiny Tiny RSS")
         if mail_on():
             msg = EmailMessage()
@@ -508,7 +515,7 @@ def run(preview=False):
             log("digest sent")
         # only now, so nothing disappears from the inbox without being in a digest
         move_done([])
-    if not preview:
+    if not preview and not unread:  # the daily digest goes on as before
         with open(STATE, "w") as f:
             f.write(str(now.timestamp()))
         if newest is not None:
@@ -537,6 +544,9 @@ def main():
             missing.append(f"IMAP_HOST/IMAP_PASSWORD for {a['user']}")
     if missing:
         sys.exit("Fill in .env first: " + ", ".join(missing))
+    if "--unread" in sys.argv:
+        run("--preview" in sys.argv, unread=True)
+        return
     if "--now" in sys.argv or "--preview" in sys.argv:
         run("--preview" in sys.argv)
         return

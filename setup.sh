@@ -49,6 +49,7 @@ spliit:spliit:spliit:3000:8306
 photos:photoprism:photoprism:2342:8307
 music:navidrome:navidrome:4533:8308
 hass:home-assistant:home-assistant:8123:8309
+shopping:kitchenowl:kitchenowl:8080:8310
 "
 for name in $VPN_ONLY; do
   [[ "$APPS" == *$'\n'"$name:"* ]] || die "unknown name in VPN_ONLY: $name"
@@ -113,6 +114,7 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   card "Photos" "fas fa-image" "https://photos.$DOMAIN"
   card "Music" "fas fa-music" "https://music.$DOMAIN"
   card "News" "fas fa-rss" "https://rss.$DOMAIN"
+  card "Shopping list" "fas fa-cart-shopping" "https://shopping.$DOMAIN"
   card "Home Assistant" "fas fa-house-signal" "https://hass.$DOMAIN"
   card "TeddyCloud" "fas fa-child" "${URL_TEDDYCLOUD:-}"
   group "Money" "fas fa-coins"

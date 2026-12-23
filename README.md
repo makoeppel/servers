@@ -25,6 +25,7 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 | hass | Home Assistant | Smart home | yes |
 | gotify | Gotify | Push messages | no |
 | spliit | Spliit | Shared expenses | no |
+| shopping | KitchenOwl | Shared shopping list and recipes | no |
 | – | Mail digest | Morning summary of pull requests, newsletters and RSS, local model | – |
 | – | Diun | Mail and push when an image has an update | – |
 | Nextcloud | Deck | Kanban board | as Nextcloud |
@@ -58,10 +59,10 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
    ```bash
    ./setup.sh up gotify diun homer
    ./setup.sh up actual spliit tt-rss navidrome
-   ./setup.sh up n8n photoprism home-assistant
+   ./setup.sh up n8n photoprism home-assistant kitchenowl
    ```
 
-7. Open Actual, n8n and Home Assistant right away: the first visitor sets the password.
+7. Open Actual, n8n, Home Assistant and KitchenOwl right away: the first visitor sets the password.
 8. Kanban board and calendar: in Nextcloud, install the apps Deck, Notes and Calendar.
 
 ## VPN only
@@ -120,6 +121,9 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
 - **Home Assistant** cannot find devices at home from a remote server. Connect your home
   network with WireGuard, or run it on a small box at home.
 - **Spliit** has no login: whoever has a group's link can see and edit it.
+- **KitchenOwl:** open it right after the start, since the first visitor creates the admin
+  account. Then add accounts for the others there. In the phone app, choose your own server
+  and enter `https://shopping.DOMAIN`.
 - **Mail digest** starts a local model at 05:00 and mails you the result. It needs about 8 GB
   of free memory while it runs and 7 GB of disk. Put the mailbox password into
   `services/mail-digest/.env`, start it with `./setup.sh up mail-digest`, wait for

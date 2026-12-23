@@ -1,0 +1,9 @@
+https://paperless.koeppel123.de:443 {
+    # import GEOFILTER
+    reverse_proxy paperless:8000
+    tls {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+}

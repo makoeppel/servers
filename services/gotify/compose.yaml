@@ -16,13 +16,14 @@ services:
   gotify-rss:
     image: python:3.13-slim
     restart: unless-stopped
-    command: ["python", "-u", "/feed.py"]
+    command: ["python", "-u", "/app/feed.py"]
     environment:
       URL: ${URL:-}
       FEED_TOKEN: ${FEED_TOKEN}
       GOTIFY_CLIENT_TOKEN: ${GOTIFY_CLIENT_TOKEN:-}
     volumes:
-      - ./feed.py:/feed.py:ro
+      # the folder, not the file: a file mount keeps the old version after git pull
+      - .:/app:ro
     ports: ["127.0.0.1:8312:8080"]
     depends_on: [gotify]
     networks: [proxy]

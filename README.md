@@ -172,7 +172,7 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   of free memory while it runs and 7 GB of disk. Put the mailbox password into
   `services/mail-digest/.env`, start it with `./setup.sh up mail-digest`, wait for
   "download finished" in `docker compose logs -f digest`, then try it without sending:
-  `docker compose exec digest python /digest.py --preview`
+  `docker compose exec digest python /app/digest.py --preview`
   It can read several mailboxes (`IMAP_USER_2`, `IMAP_PASSWORD_2`, ... in its `.env`) and
   send to several addresses (`MAIL_TO=a@example.com,b@example.com`). With `POST_TO_RSS=true`
   it also (or only) appears as an article in Tiny Tiny RSS, under "Published articles".
@@ -182,7 +182,7 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   warnings, review requests) are listed first under "Handle first" and never moved. Senders
   in `PRIORITY_FROM` always count.
   To catch up once on all unread mails of any age (no news):
-  `docker compose exec digest python /digest.py --unread`
+  `docker compose exec digest python /app/digest.py --unread`
   For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one
   overview per feed category, so sort your feeds into categories there. Articles stay unread.
 - **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.

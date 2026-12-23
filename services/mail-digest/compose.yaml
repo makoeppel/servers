@@ -22,7 +22,7 @@ services:
   digest:
     image: python:3.13-slim
     restart: unless-stopped
-    command: ["python", "-u", "/digest.py"]
+    command: ["python", "-u", "/app/digest.py"]
     init: true
     env_file:
       # gives access to Tiny Tiny RSS on this server without typing its password again
@@ -32,7 +32,8 @@ services:
     environment:
       OLLAMA_URL: http://digest-model:11434
     volumes:
-      - ./digest.py:/digest.py:ro
+      # the folder, not the file: a file mount keeps the old version after git pull
+      - .:/app:ro
       - state:/state
     depends_on: [digest-model]
     networks: [default, proxy]

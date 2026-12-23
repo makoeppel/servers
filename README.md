@@ -176,6 +176,9 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   it also (or only) appears as an article in Tiny Tiny RSS, under "Published articles".
   With `MOVE_TO=Cleaned` the mails it summarised are moved to that folder once the digest
   is delivered; other mails stay where they are.
+  Unread mails that need you (someone waiting for an answer, deadlines, payments, security
+  warnings, review requests) are listed first under "Handle first" and never moved. Senders
+  in `PRIORITY_FROM` always count.
   To catch up once on all unread mails of any age (no news):
   `docker compose exec digest python /digest.py --unread`
   For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one

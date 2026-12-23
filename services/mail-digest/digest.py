@@ -34,6 +34,8 @@ MODEL = E.get("MODEL", "gemma4:e2b-it-qat")
 LANGUAGE = E.get("LANGUAGE", "English")
 OLLAMA = E.get("OLLAMA_URL", "http://digest-model:11434")
 MAX_MINUTES = int(E.get("MAX_MINUTES", "90"))
+# Senders whose unread mails always count as priority: addresses or domains, comma separated
+PRIORITY_FROM = [a.strip().lower() for a in E.get("PRIORITY_FROM", "").split(",") if a.strip()]
 PR_LINK = re.compile(r"https://bitbucket\.org/([\w.-]+)/([\w.-]+)/pull-requests/(\d+)")
 
 
@@ -119,24 +121,26 @@ def recipients():
 
 
 accounts_read = []  # filled by fetch(), with the UIDs of the summarised mails
+KEEP = set()  # (user, folder, uid) of priority mails: never moved
 
 
 def fetch(since):
-    """(pull requests, newsletters, problems) from all mailboxes. The same mail in two
-    mailboxes counts once; a mailbox that fails is reported and the others still count."""
-    prs, letters, seen, problems = {}, [], set(), []
+    """(pull requests, newsletters, other unread mails, problems) from all mailboxes. The same
+    mail in two mailboxes counts once; a mailbox that fails is reported, the others still count."""
+    prs, letters, others, seen, problems = {}, [], [], set(), []
+    KEEP.clear()
     accounts_read[:] = accounts()
     for account in accounts_read:
         account["done"] = {}  # folder -> UIDs of the summarised mails, moved after delivery
         try:
-            fetch_account(account, since, prs, letters, seen)
+            fetch_account(account, since, prs, letters, others, seen)
         except Exception as err:
             log(f"mailbox {account['user']}:", repr(err))
             problems.append(f"The mailbox {account['user']} could not be read: {err}.")
-    return list(prs.values()), letters, problems
+    return list(prs.values()), letters, others, problems
 
 
-def fetch_account(account, since, prs, letters, seen):
+def fetch_account(account, since, prs, letters, others, seen):
     with imaplib.IMAP4_SSL(account["host"], account["port"],
                            ssl_context=ssl.create_default_context(), timeout=60) as box:
         box.login(account["user"], account["password"])
@@ -151,16 +155,31 @@ def fetch_account(account, since, prs, letters, seen):
                 day = (since - timedelta(days=1)).strftime("%d-%b-%Y")
                 _, found = box.uid("search", None, "SINCE", day)
             for uid in found[0].split():
-                _, data = box.uid("fetch", uid, "(INTERNALDATE BODY.PEEK[HEADER])")
+                _, data = box.uid("fetch", uid, "(INTERNALDATE FLAGS RFC822.SIZE BODY.PEEK[HEADER])")
                 if not data or not isinstance(data[0], tuple):
                     continue
+                meta = data[0][0] + (data[-1] if isinstance(data[-1], bytes) else b"")
                 stamp = imaplib.Internaldate2tuple(data[0][0]) or imaplib.Internaldate2tuple(data[-1])
                 if since and stamp and datetime.fromtimestamp(time.mktime(stamp), timezone.utc) < since:
                     continue
                 head = email.message_from_bytes(data[0][1], policy=email.policy.default)
                 name, address = parseaddr(header(head, "From"))
                 is_pr = address.lower().endswith("bitbucket.org")
+                where = (account["user"], folder.strip(), uid.decode())
                 if not is_pr and not head.get("List-Unsubscribe"):
+                    # Any other mail: only checked for priority if still unread, never moved
+                    key = header(head, "Message-ID") or "/".join(where)
+                    if b"\\Seen" in meta or key in seen:
+                        continue
+                    seen.add(key)
+                    size = re.search(rb"RFC822\.SIZE (\d+)", meta)
+                    text = ""
+                    if not size or int(size.group(1)) < 2_000_000:  # skip big attachments
+                        _, body = box.uid("fetch", uid, "(BODY.PEEK[])")
+                        if body and isinstance(body[0], tuple):
+                            text = content(email.message_from_bytes(body[0][1], policy=email.policy.default))[0]
+                    others.append({"from": name or address, "address": address.lower(), "where": where,
+                                   "subject": header(head, "Subject") or "(no subject)", "text": text})
                     continue
                 # moved too if it is a copy of a mail already in the digest
                 account["done"].setdefault(folder.strip(), []).append(uid.decode())
@@ -174,7 +193,7 @@ def fetch_account(account, since, prs, letters, seen):
                 msg = email.message_from_bytes(data[0][1], policy=email.policy.default)
                 text, web, raw = content(msg)
                 item = {"from": name or address, "subject": header(head, "Subject") or "(no subject)",
-                        "text": text, "link": web}
+                        "text": text, "link": web, "where": where}
                 if not is_pr:
                     letters.append(item)
                     continue
@@ -204,7 +223,8 @@ def move_done(problems):
                 can_move = "MOVE" in box.capabilities
                 count = 0
                 for folder, uids in done.items():
-                    if folder == target:
+                    uids = [u for u in uids if (account["user"], folder, u) not in KEEP]
+                    if folder == target or not uids:
                         continue
                     ok, _ = box.select(quote(folder))
                     if ok != "OK":
@@ -383,16 +403,70 @@ def summarise_news(news):
 
 
 # --- The digest ---
-def build(prs, letters, news):
-    notes, stop = [], time.monotonic() + MAX_MINUTES * 60
+URGENT_RULES = (
+    "A mail is a priority only if the reader personally has to act soon: a real person "
+    "waiting for an answer, a deadline or appointment, a payment that failed or is due, a "
+    "security warning or account problem, an official letter, a request addressed to the "
+    "reader by name. NOT a priority: advertising, offers, automatic receipts, order and "
+    "shipping confirmations, information without anything to do. When unsure: not a priority.")
+PR_FORMAT = {
+    "type": "object", "required": ["summary", "priority", "why"], "properties": {
+        "summary": {"type": "string"}, "priority": {"type": "boolean"}, "why": {"type": "string"}}}
+OTHERS_FORMAT = {
+    "type": "object", "required": ["priority"], "properties": {
+        "priority": {"type": "array", "items": {
+            "type": "object", "required": ["number", "why"],
+            "properties": {"number": {"type": "integer"}, "why": {"type": "string"}}}}}}
+
+
+def keep(urgent, kind, item, why, link=None, wheres=()):
+    urgent.append({"kind": kind, "from": item["from"], "subject": item.get("subject") or item.get("title"),
+                   "why": why, "link": link})
+    KEEP.update(wheres)
+
+
+def check_others(batch, urgent):
+    """One model call for up to 12 unread mails: which ones need attention"""
+    text = "\n\n".join(f"[{i}] From: {m['from']} <{m['address']}>\nSubject: {m['subject']}\n"
+                        + re.sub(r"\s+", " ", m["text"])[:700] for i, m in enumerate(batch, 1))
+    answer = json.loads(ask(
+        "These are unread mails, each with its number. List only those that are a priority, "
+        "each with its number and one short sentence on what the reader has to do. " + URGENT_RULES,
+        text, 600, OTHERS_FORMAT))
+    for u in answer["priority"]:
+        if 1 <= u["number"] <= len(batch):
+            m = batch[u["number"] - 1]
+            if all(x["subject"] != m["subject"] or x["from"] != m["from"] for x in urgent):
+                keep(urgent, "Mail", m, tidy(u["why"]), wheres=[m["where"]])
+
+
+def summarise_pr(p, urgent):
+    text = "\n\n".join(f"{m['from']}: {m['subject']}\n{m['text'][:3000]}" for m in p["mails"][-6:])
+    answer = json.loads(ask(
+        "These are notifications about one pull request, oldest first. summary: in one or two "
+        "sentences what happened and whether the reader has to do something. priority: true only "
+        "if the reader is asked to review, to answer or to make changes, and has not done it yet. "
+        "why: if priority, what the reader has to do, in one short sentence.", text, 400, PR_FORMAT))
+    p["summary"] = tidy(answer["summary"])
+    if answer["priority"]:
+        keep(urgent, "Pull request", {"from": p["repo"] or "Bitbucket", "title": p["title"]},
+             tidy(answer["why"]), p["link"], [m["where"] for m in p["mails"]])
+
+
+def build(prs, letters, news, others=()):
+    """Summaries, and the mails that should be handled first. Returns (notes, urgent)."""
+    notes, stop, urgent = [], time.monotonic() + MAX_MINUTES * 60, []
+    for m in others:  # the priority list in .env needs no model
+        if any(m["address"] == a or m["address"].endswith("@" + a.lstrip("@")) or m["address"].endswith("." + a)
+               for a in PRIORITY_FROM):
+            keep(urgent, "Mail", m, "From a sender on your priority list.", wheres=[m["where"]])
+    rest = [m for m in others if m["where"] not in KEEP]
 
     def short(item, task, text):
         item["summary"] = tidy(ask(task, text)) if text.strip() else ""
-    todo = [lambda p=p: short(
-        p, "These are notifications about one pull request, oldest first. Say in one or two "
-           "sentences what happened and whether the reader has to do something.",
-        "\n\n".join(f"{m['from']}: {m['subject']}\n{m['text'][:3000]}" for m in p["mails"][-6:]))
-        for p in prs]
+    # priority checks first, so a time limit never cuts them off
+    todo = [lambda b=rest[i:i + 12]: check_others(b, urgent) for i in range(0, len(rest), 12)]
+    todo += [lambda p=p: summarise_pr(p, urgent) for p in prs]
     todo += [lambda n=n: short(
         n, "Summarise this newsletter in at most three short sentences. Name the concrete "
            "topics. Leave out advertising and unsubscribe notices.", n["text"]) for n in letters]
@@ -423,10 +497,10 @@ def build(prs, letters, news):
         ollama("/api/generate", {"model": MODEL, "keep_alive": 0}, timeout=30)
     except Exception:
         pass
-    return notes
+    return notes, urgent
 
 
-def render(prs, letters, news, notes):
+def render(prs, letters, news, notes, urgent=()):
     esc = html.escape
     plain, rich = [], ['<div style="font-family:sans-serif;max-width:640px;line-height:1.45">']
 
@@ -442,6 +516,8 @@ def render(prs, letters, news, notes):
     for n in notes:
         plain.append("Note: " + n)
         rich.append(f"<p><i>{esc(n)}</i></p>")
+    if urgent:  # stay in the inbox
+        section("Handle first", [(u["subject"], f"{u['kind']} · {u['from']}", u["link"], u["why"]) for u in urgent])
     if prs:
         section("Pull requests", [(
             p["title"],
@@ -479,8 +555,8 @@ def run(preview=False, unread=False):
     except (OSError, ValueError):
         since = now - timedelta(days=1)
     since = max(since, now - timedelta(days=4))
-    prs, letters, problems = fetch(None if unread else since)
-    log(f"{len(prs)} pull requests, {len(letters)} newsletters "
+    prs, letters, others, problems = fetch(None if unread else since)
+    log(f"{len(prs)} pull requests, {len(letters)} newsletters, {len(others)} other unread mails "
         + ("unread" if unread else f"since {since.astimezone():%F %H:%M}"))
     news, newest = [], None
     if RSS_PASSWORD and not unread:
@@ -491,9 +567,10 @@ def run(preview=False, unread=False):
         except Exception as err:  # mails are still summarised
             log("news:", repr(err))
             problems.append(f"News could not be read: {err}.")
-    if prs or letters or news or problems:
-        notes = build(prs, letters, news)
-        plain, rich = render(prs, letters, news, problems + notes)
+    notes, urgent = build(prs, letters, news, others) if prs or letters or news or others else ([], [])
+    log(f"{len(urgent)} to handle first")
+    if prs or letters or news or problems or urgent:
+        plain, rich = render(prs, letters, news, problems + notes, urgent)
         if preview:
             print(plain)
             return

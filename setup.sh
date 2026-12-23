@@ -133,5 +133,7 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
 chmod 644 services/homer/config.yml caddy/new-services.caddy
 echo "created  services/homer/config.yml"
 
-docker network inspect proxy >/dev/null 2>&1 || docker network create proxy >/dev/null
+for net in proxy ai; do
+  docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null
+done
 echo "Done. Next: load caddy/new-services.caddy in Caddy, then ./setup.sh up gotify"

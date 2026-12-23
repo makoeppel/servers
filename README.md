@@ -128,6 +128,11 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one
   overview per feed category, so sort your feeds into categories there. Articles stay unread.
 - **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.
+- **n8n and the local model:** in n8n, add an Ollama credential with the base URL
+  `http://digest-model:11434` and no API key, then pick the model `gemma4:e4b-it-qat`. This
+  needs `mail-digest` running. The model answers one request at a time, so do not schedule
+  workflows between 05:00 and about 06:30. More models:
+  `docker compose exec digest-model ollama pull NAME` in `services/mail-digest`.
 
 ## Updating an app
 

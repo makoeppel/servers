@@ -21,7 +21,7 @@ services:
       # The version is pinned, so have Diun look for newer 3.x tags
       diun.watch_mode: semver
       diun.include_tags: ^3\.\d+\.\d+$$
-    networks: [default, proxy]
+    networks: [default, proxy, ai]
   n8n-runner:
     image: n8nio/runners:${N8N_VERSION}
     restart: unless-stopped
@@ -35,4 +35,7 @@ volumes:
   data:
 networks:
   proxy:
+    external: true
+  # the local model of mail-digest: http://digest-model:11434
+  ai:
     external: true

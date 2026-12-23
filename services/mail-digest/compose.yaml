@@ -1,5 +1,5 @@
-# Every morning a local model summarises new pull request mails and newsletters
-# into one mail. No mail content leaves this server.
+# Every morning a local model summarises new pull request mails, newsletters and
+# RSS articles into one mail. No content leaves this server.
 name: mail-digest
 services:
   digest-model:
@@ -17,16 +17,24 @@ services:
     restart: unless-stopped
     command: ["python", "-u", "/digest.py"]
     init: true
-    env_file: .env
+    env_file:
+      # gives access to Tiny Tiny RSS on this server without typing its password again
+      - path: ../tt-rss/.env
+        required: false
+      - .env
     environment:
       OLLAMA_URL: http://digest-model:11434
     volumes:
       - ./digest.py:/digest.py:ro
       - state:/state
     depends_on: [digest-model]
+    networks: [default, proxy]
 volumes:
   state:
   models:
     labels:
       # Several GB that can be downloaded again at any time
       server-backup: skip
+networks:
+  proxy:
+    external: true

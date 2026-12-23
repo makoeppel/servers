@@ -25,7 +25,7 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 | hass | Home Assistant | Smart home | yes |
 | gotify | Gotify | Push messages | no |
 | spliit | Spliit | Shared expenses | no |
-| – | Mail digest | Morning summary of pull requests and newsletters, local model | – |
+| – | Mail digest | Morning summary of pull requests, newsletters and RSS, local model | – |
 | – | Diun | Mail and push when an image has an update | – |
 | Nextcloud | Deck | Kanban board | as Nextcloud |
 | Nextcloud | Notes | Notes; `#todo` puts a note on the board | as Nextcloud |
@@ -125,6 +125,8 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   `services/mail-digest/.env`, start it with `./setup.sh up mail-digest`, wait for
   "download finished" in `docker compose logs -f digest`, then try it without sending:
   `docker compose exec digest python /digest.py --preview`
+  For the news part, turn on Preferences > Enable API in Tiny Tiny RSS. The summary has one
+  overview per feed category, so sort your feeds into categories there. Articles stay unread.
 - **n8n** is pinned to one version. Change `N8N_VERSION` in its `.env` to update.
 
 ## Updating an app

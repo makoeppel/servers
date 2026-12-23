@@ -25,12 +25,31 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 | hass | Home Assistant | Smart home | yes |
 | gotify | Gotify | Push messages | no |
 | spliit | Spliit | Shared expenses | no |
-| shopping | KitchenOwl | Shared shopping list and recipes | no |
+| kitchenowl | KitchenOwl | Shared shopping list and recipes | no |
 | – | Mail digest | Morning summary of pull requests, newsletters and RSS, local model | – |
 | – | Diun | Mail and push when an image has an update | – |
 | Nextcloud | Deck | Kanban board | as Nextcloud |
 | Nextcloud | Notes | Notes; `#todo` puts a note on the board | as Nextcloud |
 | Nextcloud | Calendar | Calendar, syncs with iOS | as Nextcloud |
+
+## Running now
+
+On the Nextcloud server, behind the Caddy of Nextcloud AIO (`CADDY_MODE=aio`), without VPN
+for now (`VPN_ONLY` is empty):
+
+| Address | App |
+|---|---|
+| home.koeppel123.de | Homer |
+| gotify.koeppel123.de | Gotify |
+| n8n.koeppel123.de | n8n |
+| kitchenowl.koeppel123.de | KitchenOwl |
+| rss.koeppel123.de | Tiny Tiny RSS |
+| spliit.koeppel123.de | Spliit |
+| budget.koeppel123.de | Actual Budget |
+
+Mail digest runs too, without an address. The first logins of Actual, n8n and KitchenOwl
+were claimed right after the start; their passwords are in `initial-logins.env` on the
+server, next to the Gotify and Tiny Tiny RSS ones in their `services/*/.env`.
 
 ## Setup
 
@@ -45,13 +64,24 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
    ./setup.sh
    ```
 
+   `ENABLED` lists the apps to set up. Only these get a Caddy site and a card on the
+   front page, so Caddy does not ask for certificates of names without DNS.
+
 4. Connect Caddy.
+   - **Caddy of Nextcloud AIO** (`CADDY_MODE=aio`): enable the "caddy" community
+     container in the AIO interface first. `./setup.sh` then copies the sites into
+     `/data/caddy-imports/` of `nextcloud-aio-caddy`, checks them and reloads Caddy.
+     The apps join the `nextcloud-aio` network, so Caddy reaches them by name. AIO
+     updates keep both. Nothing else to do.
    - **Caddy in Docker:** connect it to the shared network with
      `docker network connect proxy CADDY_CONTAINER`, and add the `proxy` network to its
      compose file so it stays. Mount `caddy/new-services.caddy` into the container.
-   - **Caddy on the host:** nothing to connect.
+     Then add `import /path/to/new-services.caddy` to the Caddyfile and reload Caddy.
+   - **Caddy on the host:** add `import /path/to/new-services.caddy` to the Caddyfile and
+     reload Caddy.
 
-   Then add `import /path/to/new-services.caddy` to the Caddyfile and reload Caddy.
+   The network Caddy is on is written into every app's `.env` as `PROXY_NETWORK`
+   (`proxy`, or `nextcloud-aio` in aio mode).
 5. Start Gotify, log in as `admin` (password in `services/gotify/.env`), create an
    application and put its token into `services/diun/.env`.
 6. Start the rest, a few at a time:
@@ -68,7 +98,9 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 ## VPN only
 
 `VPN_ONLY` in `.env` lists the apps that answer only to `VPN_IPS`. Everyone else gets a
-403. Run `./setup.sh` and reload Caddy after a change.
+403. Run `./setup.sh` after a change (in aio mode it reloads Caddy, otherwise reload it
+yourself). With `VPN_ONLY` empty every app is public and `VPN_IPS` may stay empty: then
+only the app's own login protects it. Homer and Spliit have none.
 
 - The phone or laptop must send traffic for this server through the tunnel: its
   WireGuard `AllowedIPs` needs `0.0.0.0/0` or this server's public IP as `/32`.
@@ -123,7 +155,7 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
 - **Spliit** has no login: whoever has a group's link can see and edit it.
 - **KitchenOwl:** open it right after the start, since the first visitor creates the admin
   account. Then add accounts for the others there. In the phone app, choose your own server
-  and enter `https://shopping.DOMAIN`.
+  and enter `https://kitchenowl.DOMAIN`.
 - **Mail digest** starts a local model at 05:00 and mails you the result. It needs about 8 GB
   of free memory while it runs and 7 GB of disk. Put the mailbox password into
   `services/mail-digest/.env`, start it with `./setup.sh up mail-digest`, wait for

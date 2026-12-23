@@ -17,3 +17,5 @@ volumes:
 networks:
   proxy:
     external: true
+    # the network Caddy is on, set by setup.sh in this folder's .env
+    name: ${PROXY_NETWORK:-proxy}

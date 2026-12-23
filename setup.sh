@@ -2,6 +2,7 @@
 # Creates the settings for the new apps from .env. Safe to run again: existing
 # passwords are kept. Usage:
 #   ./setup.sh             create settings, the Caddy file and the front page
+#                          (with CADDY_MODE=aio also loads the Caddy file)
 #   ./setup.sh up NAME...  start these apps (folder names under services/)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,14 +15,23 @@ source ./.env
 set +a
 
 [[ -n "${DOMAIN:-}" && "$DOMAIN" != example.com ]] || die "set DOMAIN in .env"
-[[ -n "${VPN_IPS:-}" ]] || die "set VPN_IPS in .env, otherwise nobody could open the VPN-only apps"
-[[ "${CADDY_MODE:-}" == docker || "${CADDY_MODE:-}" == host ]] || die "CADDY_MODE must be docker or host"
+case "${CADDY_MODE:-}" in
+  docker|host) DEFAULT_NETWORK=proxy ;;
+  aio) DEFAULT_NETWORK=nextcloud-aio ;;
+  *) die "CADDY_MODE must be docker, host or aio" ;;
+esac
+PROXY_NETWORK="${PROXY_NETWORK:-$DEFAULT_NETWORK}"
+CADDY_CONTAINER="${CADDY_CONTAINER:-nextcloud-aio-caddy}"
+VPN_ONLY="${VPN_ONLY:-}"
+if [[ -n "$VPN_ONLY" && -z "${VPN_IPS:-}" ]]; then
+  die "set VPN_IPS in .env, otherwise nobody could open the VPN-only apps (or empty VPN_ONLY)"
+fi
 
 if [[ "${1:-}" == up ]]; then
   shift; [[ $# -gt 0 ]] || die "name at least one app, e.g. ./setup.sh up gotify"
   for app in "$@"; do
     [[ -f "services/$app/compose.yaml" ]] || die "no app called $app"
-    [[ ! -f "services/$app/.env.example" || -f "services/$app/.env" ]] || die "run ./setup.sh first"
+    [[ -f "services/$app/.env" ]] || die "run ./setup.sh first"
     if [[ $app == diun ]] && grep -q '^GOTIFY_TOKEN=$' services/diun/.env; then
       die "add GOTIFY_TOKEN to services/diun/.env first (create an app in Gotify)"
     fi
@@ -49,11 +59,14 @@ spliit:spliit:spliit:3000:8306
 photos:photoprism:photoprism:2342:8307
 music:navidrome:navidrome:4533:8308
 hass:home-assistant:home-assistant:8123:8309
-shopping:kitchenowl:kitchenowl:8080:8310
+kitchenowl:kitchenowl:kitchenowl:8080:8310
 "
-for name in $VPN_ONLY; do
-  [[ "$APPS" == *$'\n'"$name:"* ]] || die "unknown name in VPN_ONLY: $name"
+ALL_NAMES="$(for app in $APPS; do echo "${app%%:*}"; done | xargs)"
+ENABLED="${ENABLED:-$ALL_NAMES}"
+for name in $VPN_ONLY $ENABLED; do
+  [[ " $ALL_NAMES " == *" $name "* ]] || die "unknown name $name in VPN_ONLY or ENABLED. Names: $ALL_NAMES"
 done
+on() { [[ " $ENABLED " == *" $1 "* ]]; }
 
 fill() { # replaces @NAME@ with the value from .env, @SECRET@ with a new password
   local line key out=
@@ -73,6 +86,18 @@ for example in services/*/.env.example; do
   else fill "$example" > "$target"; echo "created  $target"; fi
 done
 
+# Every app's .env names the network Caddy is on, so that a plain
+# "docker compose up" in its folder uses the right one too
+for compose in services/*/compose.yaml; do
+  env="$(dirname "$compose")/.env"
+  touch "$env"
+  if grep -q '^PROXY_NETWORK=' "$env"; then
+    sed -i "s|^PROXY_NETWORK=.*|PROXY_NETWORK=$PROXY_NETWORK|" "$env"
+  else
+    printf '\n# Set by setup.sh: the Docker network Caddy is on\nPROXY_NETWORK=%s\n' "$PROXY_NETWORK" >> "$env"
+  fi
+done
+
 if [[ ! -d services/home-assistant/config ]]; then
   cp -R services/home-assistant/config-defaults services/home-assistant/config
 fi
@@ -81,17 +106,25 @@ fi
 mkdir -p caddy
 {
   echo "# Made by setup.sh. Change .env and run it again instead of editing here."
-  echo "# To put one of your own sites behind the VPN, add \"import vpn_only\" to it."
-  echo "(vpn_only) {"
-  echo "	@outside not remote_ip $VPN_IPS"
-  echo "	respond @outside \"Only reachable through the VPN\" 403"
-  echo "}"
+  if [[ -n "${VPN_IPS:-}" ]]; then
+    echo "# To put one of your own sites behind the VPN, add \"import vpn_only\" to it."
+    echo "(vpn_only) {"
+    echo "	@outside not remote_ip $VPN_IPS"
+    echo "	respond @outside \"Only reachable through the VPN\" 403"
+    echo "}"
+  fi
   for app in $APPS; do
     IFS=: read -r name _ container port local_port <<< "$app"
-    echo; echo "$name.$DOMAIN {"
+    on "$name" || continue
+    echo
+    # Nextcloud AIO's Caddy only gets port 443, so certificates come through TLS-ALPN
+    if [[ "$CADDY_MODE" == aio ]]; then echo "https://$name.$DOMAIN:443 {"; else echo "$name.$DOMAIN {"; fi
     [[ " $VPN_ONLY " == *" $name "* ]] && echo "	import vpn_only"
-    if [[ "$CADDY_MODE" == docker ]]; then echo "	reverse_proxy $container:$port"
-    else echo "	reverse_proxy 127.0.0.1:$local_port"; fi
+    if [[ "$CADDY_MODE" == host ]]; then echo "	reverse_proxy 127.0.0.1:$local_port"
+    else echo "	reverse_proxy $container:$port"; fi
+    if [[ "$CADDY_MODE" == aio ]]; then
+      printf '\ttls {\n\t\tissuer acme {\n\t\t\tdisable_http_challenge\n\t\t}\n\t}\n'
+    fi
     echo "}"
   done
 } > caddy/new-services.caddy
@@ -102,6 +135,10 @@ card() { # name, icon, url
   [[ -n "$3" ]] || return 0
   printf '      - name: "%s"\n        icon: "%s"\n        url: "%s"\n        target: "_blank"\n' "$1" "$2" "$3"
 }
+app() { # name, icon, address name: only shown if that app is enabled
+  on "$3" && card "$1" "$2" "https://$3.$DOMAIN"
+  return 0
+}
 group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
 {
   printf -- '---\ntitle: "Home"\nsubtitle: "%s"\nheader: true\nfooter: false\ntheme: default\ncolumns: "auto"\nservices:\n' "$DOMAIN"
@@ -111,23 +148,23 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Calendar" "fas fa-calendar-days" "${URL_NEXTCLOUD%/}/index.php/apps/calendar/"
   [[ -n "${URL_NEXTCLOUD:-}" ]] && card "Notes" "fas fa-note-sticky" "${URL_NEXTCLOUD%/}/index.php/apps/notes/"
   card "Paperless" "fas fa-file-lines" "${URL_PAPERLESS:-}"
-  card "Photos" "fas fa-image" "https://photos.$DOMAIN"
-  card "Music" "fas fa-music" "https://music.$DOMAIN"
-  card "News" "fas fa-rss" "https://rss.$DOMAIN"
-  card "Shopping list" "fas fa-cart-shopping" "https://shopping.$DOMAIN"
-  card "Home Assistant" "fas fa-house-signal" "https://hass.$DOMAIN"
+  app "Photos" "fas fa-image" photos
+  app "Music" "fas fa-music" music
+  app "News" "fas fa-rss" rss
+  app "Shopping list" "fas fa-cart-shopping" kitchenowl
+  app "Home Assistant" "fas fa-house-signal" hass
   card "TeddyCloud" "fas fa-child" "${URL_TEDDYCLOUD:-}"
   group "Money" "fas fa-coins"
-  card "Budget" "fas fa-chart-pie" "https://budget.$DOMAIN"
-  card "Spliit" "fas fa-people-arrows" "https://spliit.$DOMAIN"
+  app "Budget" "fas fa-chart-pie" budget
+  app "Spliit" "fas fa-people-arrows" spliit
   group "Communication" "fas fa-comments"
   card "Matrix" "fas fa-comment-dots" "${URL_MATRIX:-}"
   card "Jitsi" "fas fa-video" "${URL_JITSI:-}"
   card "Mail" "fas fa-envelope" "${URL_MAILCOW:-}"
-  card "Notifications" "fas fa-bell" "https://gotify.$DOMAIN"
+  app "Notifications" "fas fa-bell" gotify
   group "System" "fas fa-server"
   card "Vaultwarden" "fas fa-key" "${URL_VAULTWARDEN:-}"
-  card "Workflows" "fas fa-diagram-project" "https://n8n.$DOMAIN"
+  app "Workflows" "fas fa-diagram-project" n8n
   card "WireGuard" "fas fa-shield-halved" "${URL_WIREGUARD:-}"
   card "Android" "fas fa-mobile-screen" "${URL_ANDROID:-}"
   card "Duplicati" "fas fa-box-archive" "${URL_DUPLICATI:-}"
@@ -135,7 +172,25 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
 chmod 644 services/homer/config.yml caddy/new-services.caddy
 echo "created  services/homer/config.yml"
 
-for net in proxy ai; do
+for net in "$PROXY_NETWORK" ai; do
   docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null
 done
-echo "Done. Next: load caddy/new-services.caddy in Caddy, then ./setup.sh up gotify"
+
+# --- Nextcloud AIO: load the sites into its Caddy ---
+if [[ "$CADDY_MODE" == aio ]]; then
+  docker inspect "$CADDY_CONTAINER" >/dev/null 2>&1 ||
+    die "container $CADDY_CONTAINER not found. Enable the Caddy community container in the AIO interface first."
+  target=/data/caddy-imports/new-services.txt
+  docker exec "$CADDY_CONTAINER" sh -c "cp $target /tmp/new-services.old 2>/dev/null || true"
+  docker cp caddy/new-services.caddy "$CADDY_CONTAINER:$target"
+  if ! docker exec "$CADDY_CONTAINER" caddy validate --config /Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+    docker exec "$CADDY_CONTAINER" sh -c "if [ -f /tmp/new-services.old ]; then cp /tmp/new-services.old $target; else rm -f $target; fi"
+    die "Caddy rejected caddy/new-services.caddy, the previous version is back in place"
+  fi
+  docker exec "$CADDY_CONTAINER" caddy reload --config /Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+    docker restart "$CADDY_CONTAINER" >/dev/null
+  echo "loaded   caddy/new-services.caddy into $CADDY_CONTAINER"
+  echo "Done. Next: ./setup.sh up gotify"
+else
+  echo "Done. Next: load caddy/new-services.caddy in Caddy, then ./setup.sh up gotify"
+fi

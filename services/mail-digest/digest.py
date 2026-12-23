@@ -454,10 +454,15 @@ def fetch_news(since):
             break
     rss("logout", sid)
     newest = max([last] + [a["id"] for a in articles])
-    groups = {}
+    groups, links = {}, set()
     for a in {a["id"]: a for a in articles}.values():
         if is_digest(a):  # our own earlier digests
             continue
+        # the same story in two feeds (e.g. two Hacker News feeds) counts once
+        link = (a.get("link") or "").split("#")[0].rstrip("/")
+        if link and link in links:
+            continue
+        links.add(link)
         # The very first run would otherwise bring up every stored article
         if last or a["updated"] >= since.timestamp():
             name = category.get(int(a["feed_id"]), "Other")

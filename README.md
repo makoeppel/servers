@@ -19,7 +19,7 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 | home | Homer | Front page | yes |
 | budget | Actual Budget | Bank accounts and spending | yes |
 | n8n | n8n | Mail workflows | yes |
-| rss | Tiny Tiny RSS | News, kept for 10 days | yes |
+| rss | Tiny Tiny RSS | News, kept for 14 days | yes |
 | photos | PhotoPrism | Photos | yes |
 | music | Navidrome | Music streaming | yes |
 | hass | Home Assistant | Smart home | yes |
@@ -149,8 +149,9 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   is free for your own accounts. Redirect address:
   `https://budget.DOMAIN/enablebanking/auth_callback`. You start a sync with a click, and
   the bank asks for new approval at least every 90 days.
-- **Tiny Tiny RSS** deletes articles, read or unread, 10 days after they were last seen in
-  their feed. Star an article to keep it.
+- **Tiny Tiny RSS** deletes articles, read or unread, 14 days after they were last seen in
+  their feed (`KEEP_DAYS` in its `.env`). Star an article to keep it. The mail digests
+  under "Published articles" are not deleted.
 - **PhotoPrism** reads `PHOTOS_PATH` without changing it. Upload through Nextcloud.
 - **Navidrome** plays the files in `MUSIC_PATH`. It has no catalogue of its own. Use any
   Subsonic app on the phone.

@@ -19,8 +19,9 @@ services:
       TTRSS_DB_NAME: ttrss
       TTRSS_DB_PASS: ${DB_PASSWORD}
       TTRSS_SELF_URL_PATH: ${URL}
-      # Delete articles after 10 days, read or unread. Starred articles stay.
-      TTRSS_FORCE_ARTICLE_PURGE: "10"
+      # Delete feed articles after KEEP_DAYS days, read or unread. Starred articles and
+      # the mail digests (published articles) stay.
+      TTRSS_FORCE_ARTICLE_PURGE: ${KEEP_DAYS:-14}
       ADMIN_USER_PASS: ${ADMIN_PASSWORD}
     volumes:
       - app:/var/www/html

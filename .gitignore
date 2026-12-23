@@ -7,3 +7,4 @@ services/homer/config.yml
 .import/
 services/home-assistant/config/
 __pycache__/
+caddy/.home-hash

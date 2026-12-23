@@ -107,6 +107,22 @@ if [[ ! -d services/home-assistant/config ]]; then
 fi
 
 # --- Caddy ---
+# Password of the front page: Caddy keeps only a bcrypt hash, made again only if it changes
+home_auth=""
+if [[ -n "${HOME_PASSWORD:-}" ]]; then
+  mkdir -p caddy
+  sum="$(printf '%s' "${HOME_USER:-home}:$HOME_PASSWORD" | sha256sum | cut -c1-16)"
+  if [[ -f caddy/.home-hash ]] && [[ "$(head -1 caddy/.home-hash)" == "$sum" ]]; then
+    hash="$(sed -n 2p caddy/.home-hash)"
+  else
+    if command -v caddy >/dev/null; then hash="$(printf '%s' "$HOME_PASSWORD" | caddy hash-password)"
+    elif [[ "$CADDY_MODE" == aio ]]; then hash="$(printf '%s' "$HOME_PASSWORD" | docker exec -i "$CADDY_CONTAINER" caddy hash-password)"
+    else hash="$(printf '%s' "$HOME_PASSWORD" | docker run --rm -i caddy:2 caddy hash-password)"; fi
+    [[ "$hash" == '$2'* ]] || die "could not hash HOME_PASSWORD"
+    printf '%s\n%s\n' "$sum" "$hash" > caddy/.home-hash; chmod 600 caddy/.home-hash
+  fi
+  home_auth="$(printf '\tbasic_auth {\n\t\t%s %s\n\t}' "${HOME_USER:-home}" "$hash")"
+fi
 origin() { local rest="${1#*://}"; echo "${1%%://*}://${rest%%/*}"; } # https://host/x -> https://host
 status_route() { # name, health path, target, "public" if the target is a public https address
   printf '\t@status_%s {\n\t\tpath /status/%s\n\t\tmethod GET HEAD\n\t}\n' "$1" "$1"
@@ -135,6 +151,8 @@ mkdir -p caddy
     # Nextcloud AIO's Caddy only gets port 443, so certificates come through TLS-ALPN
     if [[ "$CADDY_MODE" == aio ]]; then echo "https://$name.$DOMAIN:443 {"; else echo "$name.$DOMAIN {"; fi
     [[ " $VPN_ONLY " == *" $name "* ]] && echo "	import vpn_only"
+    # the status checks of the page are covered too: the browser sends the login along
+    [[ "$name" == home && -n "$home_auth" ]] && echo "$home_auth"
     target="$container:$port"; [[ "$CADDY_MODE" == host ]] && target="127.0.0.1:$local_port"
     extra=0
     # read line by line: the paths contain "*", which a plain for loop would expand

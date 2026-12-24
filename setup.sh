@@ -179,6 +179,7 @@ mkdir -p caddy
       [[ -n "${URL_MATRIX:-}" ]] && status_route matrix /version "$(origin "$URL_MATRIX")" public
       [[ -n "${URL_JITSI:-}" ]] && status_route jitsi /config.js "$(origin "$URL_JITSI")" public
       [[ -n "${URL_ANDROID:-}" ]] && status_route android /vnc.html "$(origin "$URL_ANDROID")" public
+      [[ -n "${URL_WIREGUARD:-}" ]] && status_route wireguard /login "$(origin "$URL_WIREGUARD")" public
       extra=1
     fi
     if (( extra )); then printf '\thandle {\n\t\treverse_proxy %s\n\t}\n' "$target"
@@ -239,6 +240,7 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   [[ -n "${URL_VAULTWARDEN:-}" ]] && status vaultwarden
   app "Workflows" "fas fa-diagram-project" n8n
   card "WireGuard" "fas fa-shield-halved" "${URL_WIREGUARD:-}"
+  [[ -n "${URL_WIREGUARD:-}" ]] && status wireguard
   card "Android" "fas fa-mobile-screen" "${URL_ANDROID:-}"
   [[ -n "${URL_ANDROID:-}" ]] && status android
   card "Duplicati" "fas fa-box-archive" "${URL_DUPLICATI:-}"

@@ -26,7 +26,7 @@ RSS_USER = E.get("RSS_USER") or "admin"
 # ADMIN_PASSWORD comes from the settings of the tt-rss app, if it runs on this server
 RSS_PASSWORD = E.get("RSS_PASSWORD") or E.get("ADMIN_PASSWORD")
 POST_TO_RSS = E.get("POST_TO_RSS", "").lower() in ("1", "true", "yes")
-# Public address of Tiny Tiny RSS; each digest's link is made from it (one article per day)
+# Public address of Tiny Tiny RSS; the link of each digest article is made from it
 RSS_PUBLIC_URL = (E.get("RSS_PUBLIC_URL") or E.get("URL") or RSS_URL).rstrip("/")
 DIGEST_LINK = RSS_PUBLIC_URL + "/#digest-"
 # tt-rss categories left out of the news, e.g. the server messages (they have their own part)
@@ -477,12 +477,18 @@ def fetch_news(since):
 
 
 def post_to_rss(title, rich, kind=""):
-    """The digest as an article in the "Published articles" feed. A second run on the
-    same day replaces that day's article."""
+    """The digest as a new article in the "Published articles" feed, marked unread.
+    (tt-rss files shared articles as read, and would only update one with the same link.)"""
     sid = rss_login()
     try:
-        link = f"{DIGEST_LINK}{kind}{datetime.now():%Y-%m-%d}"
+        link = f"{DIGEST_LINK}{kind}{datetime.now():%Y-%m-%d-%H%M%S}"
         rss("shareToPublished", sid, title=title, url=link, content=rich, sanitize=False)
+        for a in rss("getHeadlines", sid, feed_id=-2, limit=30, view_mode="all_articles"):
+            if a.get("link") == link:
+                rss("updateArticle", sid, article_ids=str(a["id"]), mode=1, field=2)  # unread
+                break
+        else:
+            log("posted, but could not find the article to mark it unread")
     finally:
         rss("logout", sid)
 

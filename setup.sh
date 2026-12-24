@@ -180,6 +180,14 @@ mkdir -p caddy
       [[ -n "${URL_JITSI:-}" ]] && status_route jitsi /config.js "$(origin "$URL_JITSI")" public
       [[ -n "${URL_ANDROID:-}" ]] && status_route android /vnc.html "$(origin "$URL_ANDROID")" public
       [[ -n "${URL_WIREGUARD:-}" ]] && status_route wireguard /login "$(origin "$URL_WIREGUARD")" public
+      # Weather and air quality for the page: one fixed, read-only Home Assistant entity.
+      # Caddy adds the token, so it never reaches the browser.
+      if on home-assistant && [[ -n "${HOME_ASSISTANT_TOKEN:-}" ]]; then
+        hatarget=home-assistant:8123; [[ "$CADDY_MODE" == host ]] && hatarget=127.0.0.1:8309
+        printf '\t@ha_weather {\n\t\tpath /ha/weather\n\t\tmethod GET\n\t}\n'
+        printf '\thandle @ha_weather {\n\t\trewrite * /api/states/sensor.homer_weather\n'
+        printf '\t\treverse_proxy %s {\n\t\t\theader_up Authorization "Bearer %s"\n\t\t\theader_up -Cookie\n\t\t}\n\t}\n' "$hatarget" "$HOME_ASSISTANT_TOKEN"
+      fi
       extra=1
     fi
     if (( extra )); then printf '\thandle {\n\t\treverse_proxy %s\n\t}\n' "$target"
@@ -208,7 +216,13 @@ app() { # name, icon, address name: only shown if that app is enabled
 }
 group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
 {
-  printf -- '---\ntitle: "Home"\nsubtitle: "%s"\nheader: true\nfooter: false\ntheme: default\ncolumns: "auto"\nservices:\n' "$DOMAIN"
+  printf -- '---\ntitle: "Home"\nsubtitle: "%s"\nheader: true\nfooter: false\ntheme: default\ncolumns: "auto"\n' "$DOMAIN"
+  # Weather and air quality from Home Assistant (services/home-assistant/examples/homer-weather.yaml)
+  if on home && on home-assistant && [[ -n "${HOME_ASSISTANT_TOKEN:-}" ]]; then
+    printf 'message:\n  title: "Weather"\n  icon: "fas fa-cloud-sun"\n  content: "Loading…"\n  url: "/ha/weather"\n'
+    printf '  mapping:\n    title: "attributes.title"\n    content: "attributes.content"\n  updateIntervalMs: 600000\n'
+  fi
+  echo "services:"
   group "Everyday" "fas fa-star"
   card "Nextcloud" "fas fa-cloud" "${URL_NEXTCLOUD:-}"
   [[ -n "${URL_NEXTCLOUD:-}" ]] && status nextcloud
@@ -245,7 +259,8 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   [[ -n "${URL_ANDROID:-}" ]] && status android
   card "Duplicati" "fas fa-box-archive" "${URL_DUPLICATI:-}"
 } > services/homer/config.yml
-chmod 644 services/homer/config.yml caddy/new-services.caddy
+chmod 644 services/homer/config.yml
+chmod 600 caddy/new-services.caddy  # may hold the Home Assistant token
 echo "created  services/homer/config.yml"
 
 for net in "$PROXY_NETWORK" ai; do

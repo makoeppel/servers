@@ -162,6 +162,9 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
   at home send to it instead, e.g. a Meshtastic node over MQTT. Extra parts go into
   `config/packages/` (examples in `services/home-assistant/examples/`, e.g. air quality from
   Open-Meteo without a key).
+  The front page can show a weather and air-quality line from it: set up
+  `examples/homer-weather.yaml` and put the token of a read-only Home Assistant user into
+  `HOME_ASSISTANT_TOKEN`. Caddy adds the token and reads only that one entity.
 - **Spliit** has no login: whoever has a group's link can see and edit it. Pictures of
   receipts are stored in its own small S3 storage (`spliit-s3`), which Caddy serves at
   `https://spliit.DOMAIN/spliit-uploads/`: anyone with a picture's address can open it,

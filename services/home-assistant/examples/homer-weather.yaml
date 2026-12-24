@@ -1,0 +1,44 @@
+# The weather line on the front page (Homer). Copy to config/packages/homer_weather.yaml
+# and list your places below: name, weather entity, prefix of the air-quality sensors
+# from air-quality.yaml. setup.sh shows it on the page once HOME_ASSISTANT_TOKEN is set.
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: /15
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: weather.get_forecasts
+        target:
+          entity_id:
+            - weather.home
+        data:
+          type: daily
+        response_variable: daily
+    sensor:
+      - name: Homer weather
+        unique_id: homer_weather
+        icon: mdi:weather-partly-cloudy
+        state: "{{ now().strftime('%H:%M') }}"
+        attributes:
+          title: "Weather and air, {{ now().strftime('%H:%M') }}"
+          content: >-
+            {% set places = [('Mainz', 'weather.home', 'mainz')] %}
+            {% set icons = {'clear-night': '🌙', 'cloudy': '☁️', 'fog': '🌫️', 'hail': '🌨️',
+               'lightning': '🌩️', 'lightning-rainy': '⛈️', 'partlycloudy': '⛅', 'pouring': '🌧️',
+               'rainy': '🌧️', 'snowy': '❄️', 'snowy-rainy': '🌨️', 'sunny': '☀️', 'windy': '💨',
+               'windy-variant': '💨', 'exceptional': '⚠️'} %}
+            {% set ns = namespace(lines=[]) %}
+            {% for name, w, aq in places %}
+              {% set days = (daily[w].forecast if daily is defined and w in daily else []) %}
+              {% set f = days[0] if days else {} %}
+              {% set line = '<b>' ~ name ~ '</b> ' ~ icons.get(states(w), '') ~ ' '
+                 ~ state_attr(w, 'temperature') ~ ' °C'
+                 ~ (' · today ' ~ (f.templow | round(0) | int) ~ ' to ' ~ (f.temperature | round(0) | int) ~ ' °C'
+                    if f.temperature is defined and f.templow is defined else '')
+                 ~ (', ' ~ f.precipitation ~ ' mm rain' if f.precipitation | float(0) > 0 else '')
+                 ~ ' · air ' ~ states('sensor.' ~ aq ~ '_air_quality')
+                 ~ ' (' ~ states('sensor.' ~ aq ~ '_air_quality_index') ~ ')' %}
+              {% set ns.lines = ns.lines + [line] %}
+            {% endfor %}
+            {{ ns.lines | join('<br>') }}

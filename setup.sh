@@ -58,7 +58,7 @@ n8n:n8n:n8n:5678:8305:/healthz
 spliit:spliit:spliit:3000:8306:/api/health
 photos:photoprism:photoprism:2342:8307:/api/v1/status
 music:navidrome:navidrome:4533:8308:/ping
-hass:home-assistant:home-assistant:8123:8309:/manifest.json
+home-assistant:home-assistant:home-assistant:8123:8309:/manifest.json
 kitchenowl:kitchenowl:kitchenowl:8080:8310:/
 "
 # Extra paths of an app that go to another container. name:path:container:port:local port
@@ -223,7 +223,7 @@ group() { printf '  - name: "%s"\n    icon: "%s"\n    items:\n' "$1" "$2"; }
   app "Music" "fas fa-music" music
   app "News" "fas fa-rss" rss
   app "Shopping list" "fas fa-cart-shopping" kitchenowl
-  app "Home Assistant" "fas fa-house-signal" hass
+  app "Home Assistant" "fas fa-house-signal" home-assistant
   card "TeddyCloud" "fas fa-child" "${URL_TEDDYCLOUD:-}"
   group "Money" "fas fa-coins"
   app "Budget" "fas fa-chart-pie" budget

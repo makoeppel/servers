@@ -22,7 +22,7 @@ Everything that runs on my server, as Docker Compose projects behind Caddy.
 | rss | Tiny Tiny RSS | News, kept for 14 days | yes |
 | photos | PhotoPrism | Photos | yes |
 | music | Navidrome | Music streaming | yes |
-| hass | Home Assistant | Smart home | yes |
+| home-assistant | Home Assistant | Smart home, weather, air quality, Meshtastic | yes |
 | gotify | Gotify | Push messages | no |
 | spliit | Spliit | Shared expenses | no |
 | kitchenowl | KitchenOwl | Shared shopping list and recipes | no |
@@ -158,8 +158,10 @@ Leave Nextcloud public for this, or the calendar syncs only while the VPN is on.
 - **PhotoPrism** reads `PHOTOS_PATH` without changing it. Upload through Nextcloud.
 - **Navidrome** plays the files in `MUSIC_PATH`. It has no catalogue of its own. Use any
   Subsonic app on the phone.
-- **Home Assistant** cannot find devices at home from a remote server. Connect your home
-  network with WireGuard, or run it on a small box at home.
+- **Home Assistant** runs on the server, so it cannot find devices at home by itself. Devices
+  at home send to it instead, e.g. a Meshtastic node over MQTT. Extra parts go into
+  `config/packages/` (examples in `services/home-assistant/examples/`, e.g. air quality from
+  Open-Meteo without a key).
 - **Spliit** has no login: whoever has a group's link can see and edit it. Pictures of
   receipts are stored in its own small S3 storage (`spliit-s3`), which Caddy serves at
   `https://spliit.DOMAIN/spliit-uploads/`: anyone with a picture's address can open it,

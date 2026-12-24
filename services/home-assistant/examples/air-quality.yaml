@@ -1,0 +1,51 @@
+# Air quality from Open-Meteo (free, no key), for one place. Copy to
+# config/packages/air_quality_NAME.yaml, set the place, the coordinates and unique ids,
+# and make sure configuration.yaml has:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# European Air Quality Index: 0-20 good, 20-40 fair, 40-60 moderate, 60-80 poor,
+# 80-100 very poor, above 100 extremely poor.
+rest:
+  - resource: >-
+      https://air-quality-api.open-meteo.com/v1/air-quality?latitude=50.00&longitude=8.27&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=auto
+    scan_interval: 1800
+    sensor:
+      - name: "Mainz air quality index"
+        unique_id: air_quality_mainz_index
+        value_template: "{{ value_json.current.european_aqi }}"
+        device_class: aqi
+        state_class: measurement
+      - name: "Mainz PM2.5"
+        unique_id: air_quality_mainz_pm25
+        value_template: "{{ value_json.current.pm2_5 }}"
+        device_class: pm25
+        unit_of_measurement: "µg/m³"
+        state_class: measurement
+      - name: "Mainz PM10"
+        unique_id: air_quality_mainz_pm10
+        value_template: "{{ value_json.current.pm10 }}"
+        device_class: pm10
+        unit_of_measurement: "µg/m³"
+        state_class: measurement
+      - name: "Mainz NO2"
+        unique_id: air_quality_mainz_no2
+        value_template: "{{ value_json.current.nitrogen_dioxide }}"
+        device_class: nitrogen_dioxide
+        unit_of_measurement: "µg/m³"
+        state_class: measurement
+      - name: "Mainz ozone"
+        unique_id: air_quality_mainz_ozone
+        value_template: "{{ value_json.current.ozone }}"
+        device_class: ozone
+        unit_of_measurement: "µg/m³"
+        state_class: measurement
+
+template:
+  - sensor:
+      - name: "Mainz air quality"
+        unique_id: air_quality_mainz_level
+        icon: mdi:air-filter
+        state: >-
+          {% set i = states('sensor.mainz_air_quality_index') | float(-1) %}
+          {{ 'unknown' if i < 0 else 'good' if i <= 20 else 'fair' if i <= 40 else 'moderate'
+             if i <= 60 else 'poor' if i <= 80 else 'very poor' if i <= 100 else 'extremely poor' }}

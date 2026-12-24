@@ -1,4 +1,8 @@
 # Copied to config/ by setup.sh on first use. Edit the copy in config/.
+homeassistant:
+  # Extra parts, one file each, e.g. examples/air-quality.yaml
+  packages: !include_dir_named packages
+
 default_config:
 
 # Read on the first start only. After that Home Assistant ignores this block and

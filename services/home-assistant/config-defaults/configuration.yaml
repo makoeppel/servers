@@ -5,8 +5,10 @@ homeassistant:
 
 default_config:
 
-# Read on the first start only. After that Home Assistant ignores this block and
-# shows a repair notice: delete the block then, the setting itself is kept.
+# Read on the first start only, as a trial: confirm it within 5 minutes under
+# Settings > System > Network (or the websocket call "http/config/promote"), otherwise
+# Home Assistant goes back to no proxy and Caddy gets "400 Bad Request". Then delete
+# this block; the setting itself is kept.
 http:
   use_x_forwarded_for: true
   # Caddy reaches Home Assistant from a Docker address

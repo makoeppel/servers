@@ -274,6 +274,8 @@ if [[ "$CADDY_MODE" == aio ]]; then
   target=/data/caddy-imports/new-services.txt
   docker exec "$CADDY_CONTAINER" sh -c "cp $target /tmp/new-services.old 2>/dev/null || true"
   docker cp caddy/new-services.caddy "$CADDY_CONTAINER:$target"
+  # Caddy runs as its own user there; the copy keeps the root-only mode of the file
+  docker exec -u 0 "$CADDY_CONTAINER" chown "$(docker exec "$CADDY_CONTAINER" id -u):$(docker exec "$CADDY_CONTAINER" id -g)" "$target"
   if ! docker exec "$CADDY_CONTAINER" caddy validate --config /Caddyfile --adapter caddyfile >/dev/null 2>&1; then
     docker exec "$CADDY_CONTAINER" sh -c "if [ -f /tmp/new-services.old ]; then cp /tmp/new-services.old $target; else rm -f $target; fi"
     die "Caddy rejected caddy/new-services.caddy, the previous version is back in place"
